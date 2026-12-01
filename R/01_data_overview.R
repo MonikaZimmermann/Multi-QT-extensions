@@ -1039,10 +1039,9 @@ write.csv(flu_peak_weeks, file.path(peak_results, "flu_peak_weeks.csv"), row.nam
 write.csv(flu_peak_timing, file.path(peak_results, "flu_peak_timing.csv"), row.names = FALSE)
 
 target_weeks <- range(scored$target_date)
-levels_m <- length(pooled_cases[[1]]$alpha)
-cairo_pdf(file.path(figure_dir, "flu_covid_peaks.pdf"), width = 13, height = 5,
+cairo_pdf(file.path(figure_dir, "flu_covid_peaks.pdf"), width = 13, height = 4.8,
   family = "DejaVu Sans")
-par(mfrow = c(1, 3), mar = c(4.5, 5.6, 3, 1), oma = c(4.2, 0, 2, 0))
+par(mfrow = c(1, 3), mar = c(4.5, 4.8, 3, 1), oma = c(3, 0, 2, 0))
 peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
   thin <- wave_means(x, column)
   key <- paste(thin$disease, thin$wave)
@@ -1050,8 +1049,7 @@ peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
   if (is.null(ylim)) ylim <- c(-1, 1) * 1.05 * max(abs(c(thin$value,
     by_week[[by_week_column]])), na.rm = TRUE)
   plot(NA, xlim = range(around_weeks), ylim = ylim, xlab = "Week relative to the peak",
-    ylab = "", main = title)
-  title(ylab = ylab, line = 3.1, cex.lab = 1.2)
+    ylab = ylab, main = title)
   if (ylim[1] < 0) abline(h = 0, col = "gray40")
   abline(v = 0, col = "gray75", lty = 3)
   for (d in names(peak_colours)) {
@@ -1065,33 +1063,26 @@ peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
   }
 }
 peak_panel(shape, "value", "share_of_peak", "Wave shape (latest reports)",
-  expression(y[t] / y[peak]), ylim = c(0, 1.05))
+  "Count / peak count", ylim = c(0, 1.05))
 legend("bottom", c(paste0(peak_names, ": mean of ", shape_table$peaks, " peaks"),
   "thin: one winter or summer"), col = c(peak_colours, "gray50"), lwd = c(3, 3, 1),
   bty = "n", cex = .9)
-# Bias and dispersion as in the notes (Bias(W) and Disp(W)), with e^alpha of the base.
-peak_panel(around, "bias", "bias", "Bias of the base",
-  expression(Bias == frac(1, m) ~ sum(e^alpha, alpha %in% A)))
+peak_panel(around, "bias", "bias", "Bias of the base", "Mean of coverage - alpha (+ too high)")
 text(-8, par("usr")[3] * .9, "too low", adj = 0, col = "gray40", cex = .9)
 text(-8, par("usr")[4] * .9, "too high", adj = 0, col = "gray40", cex = .9)
 peak_panel(around, "dispersion", "dispersion", "Dispersion of the base",
-  expression(Disp == frac(1, "|" * A["+"] * "|") ~ sum(e^alpha, alpha %in% A["+"]) -
-    frac(1, "|" * A["\u2212"] * "|") ~ sum(e^alpha, alpha %in% A["\u2212"])))
+  "Upper minus lower levels (+ too wide)")
 text(-8, par("usr")[3] * .9, "too narrow", adj = 0, col = "gray40", cex = .9)
 text(-8, par("usr")[4] * .9, "too wide", adj = 0, col = "gray40", cex = .9)
 mtext(paste("COVID and flu around their peaks, the", pooled_label(
   length(shared$pooled_locations), shared)), outer = TRUE, font = 2, cex = 1.1)
-mtext(c(paste0("Peaks: find_peaks() of script 01, as in every evaluation (", shape_table$peaks[1],
-  " COVID, ", shape_table$peaks[2], " flu); thin: one winter (October to March) or summer ",
-  "(April to September)."),
+mtext(c(paste0("Peaks as in every evaluation (", shape_table$peaks[1], " COVID, ",
+  shape_table$peaks[2], " flu); thin: one winter (October to March) or summer (April to ",
+  "September)."),
   paste0("Middle, right: ", base_model, " base, horizons ", min(shared$horizons), " to ",
-    max(shared$horizons), ", all tuning and evaluation weeks (", format(target_weeks[1], "%b %Y"),
-    " to ", format(target_weeks[2], "%b %Y"), "), against the latest reports, each week at its ",
-    "nearest peak.")),
+    max(shared$horizons), ", ", format(target_weeks[1], "%b %Y"), " to ",
+    format(target_weeks[2], "%b %Y"), ", against the latest reports.")),
   side = 1, outer = TRUE, line = c(.8, 1.9), cex = .75)
-mtext(bquote(e^alpha * ":" ~ "share of the rows with" ~ y[t] <= b[t]^alpha * "," ~ "minus" ~
-  alpha * ";" ~ A * ":" ~ "the" ~ m == .(levels_m) ~ "levels;" ~ A["+"] * "," ~ A["\u2212"] * ":" ~
-  "the levels above and below the median."), side = 1, outer = TRUE, line = 3.3, cex = .75)
 invisible(dev.off())
 
 options(width = 140)
