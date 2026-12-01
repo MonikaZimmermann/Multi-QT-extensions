@@ -860,3 +860,241 @@ print(do.call(rbind, lapply(split(pooled_latest, pooled_latest$disease), functio
   data.frame(disease = d$disease[1], first_week = min(d$target_end_date),
     last_week = max(d$target_end_date), weeks = length(unique(d$target_end_date))))),
   row.names = FALSE)
+
+
+# 8. COVID AND FLU AROUND THEIR PEAKS --------------------------------------------
+# One page, <output_dir>/pdf/flu_covid_peaks.pdf, and its tables in
+# <output_dir>/results/flu_covid_peaks/ (notes, "COVID and flu around their peaks"), for the
+# pooled locations of multiqt_settings(). Everything as in the evaluation: the peaks of
+# section 5 (find_peaks()), the latest reports as the scoring truth, and the base forecasts
+# of the evaluated horizons (multiqt_settings()$horizons; filled rounds as score_filled says)
+# in the tuning and evaluation target weeks.
+#   Left: the wave shape, the latest report at weeks -8 to 8 around each peak divided by the
+#     peak's count (the scoring truth; in the few weeks without any forecast, before the
+#     first round or with every forecast dropped, the latest report of section 7, the same
+#     counts); thin: the mean of one wave (the winter,
+#     October to March, or the summer, April to September, of the peak); thick: the mean of
+#     all peaks.
+#   Middle, right: the base's bias and dispersion (as summarize_scores() in R/03) by week
+#     relative to the nearest peak, pooled over states, horizons and rows: per row the mean
+#     over the levels of 1{y <= q} - alpha (positive: too high) and that mean over the levels
+#     above the median minus that over the levels below (positive: too wide).
+# Tables: the shape; the bias up to the peak (the weeks_before_peak weeks of the evaluation)
+# and in weeks 1-4 and 5-8 after it, per wave; by week. Without peaks, from the latest
+# reports of section 7 (all weeks since August 2020, without the incomplete weeks; the same
+# counts as the scoring truth in every forecast target week): the height of every wave, the
+# largest week of the summed states per 100k in each winter and summer, and the MMWR week of
+# every state's largest flu week per season (August to July) since 2022/23 (almost no flu in
+# 2020/21 and 2021/22).
+stopifnot(shared$score_target == "latest")
+around_weeks <- -8:8
+peak_colours <- c(covid = "#0072B2", flu = "#D55E00")
+peak_names <- c(covid = "COVID-19", flu = "Influenza")
+wave_of <- function(date) {
+  month <- as.integer(format(date, "%m"))
+  year <- as.integer(format(date, "%Y"))
+  ifelse(month >= 10, paste0("winter ", year, "/", substr(year + 1, 3, 4)),
+    ifelse(month <= 3, paste0("winter ", year - 1, "/", substr(year, 3, 4)),
+      paste0("summer ", year)))
+}
+pooled_cases <- Filter(function(case) case$location %in% shared$pooled_locations &&
+  case$horizon %in% shared$horizons, peak_aligned$cases)
+pooled_peaks <- pooled_rows(peak_aligned$peaks, shared)
+pooled_peaks <- pooled_peaks[order(pooled_peaks$peak_date), , drop = FALSE]
+pooled_peaks$wave <- wave_of(pooled_peaks$peak_date)
+wave_order <- unique(pooled_peaks$wave)
+stopifnot(length(pooled_cases) == 2 * length(shared$pooled_locations) * length(shared$horizons),
+  setequal(pooled_peaks$location, shared$pooled_locations))
+
+# Scoring truth of every forecast target week (the same at every horizon), and the latest
+# reports of section 7, checked to be the same counts in every forecast target week after
+# the incomplete weeks.
+scoring_truth <- unique(do.call(rbind, lapply(pooled_cases, function(case)
+  data.frame(disease = case$disease, location = case$location,
+    target_end_date = case$target_date, value = case$truth_latest))))
+stopifnot(!anyDuplicated(scoring_truth[c("disease", "location", "target_end_date")]))
+pooled_reports <- as.data.frame(latest) %>%
+  filter(location %in% shared$pooled_locations, valid_report(value),
+    time_value < incomplete[1] | time_value > incomplete[2]) %>%
+  transmute(disease, location, target_end_date = time_value, value,
+    population = census$pop[match(location, census$fips)])
+truth_check <- merge(scoring_truth[scoring_truth$target_end_date > incomplete[2], ],
+  pooled_reports, by = c("disease", "location", "target_end_date"), all.x = TRUE)
+stopifnot(identical(is.na(truth_check$value.x), is.na(truth_check$value.y)),
+  all(truth_check$value.x == truth_check$value.y, na.rm = TRUE))
+week_key <- function(x) paste(x$disease, x$location, x$target_end_date)
+shape_reports <- rbind(scoring_truth, pooled_reports[!week_key(pooled_reports) %in%
+  week_key(scoring_truth), names(scoring_truth)])
+shape <- do.call(rbind, lapply(seq_len(nrow(pooled_peaks)), function(i) {
+  p <- pooled_peaks[i, ]
+  value <- shape_reports$value[match(paste(p$disease, p$location,
+    p$peak_date + 7 * around_weeks), week_key(shape_reports))]
+  data.frame(disease = p$disease, location = p$location, peak = p$peak_date, wave = p$wave,
+    week = around_weeks, value = value / p$peak_value)
+}))
+stopifnot(all(shape$value[shape$week == 0] == 1))
+shape <- shape[is.finite(shape$value), , drop = FALSE]
+
+# The base against the scoring truth, every scored row of the tuning and evaluation weeks.
+scored <- do.call(rbind, lapply(pooled_cases, function(case) {
+  truth <- score_truth(case, shared$score_target, shared$score_filled)
+  keep <- is.finite(truth) & case$period %in% c("tuning", "evaluation")
+  gap <- score_quantiles(case$base[keep, , drop = FALSE], truth[keep], case$alpha)$covered -
+    rep(case$alpha, each = sum(keep))
+  data.frame(disease = case$disease, location = case$location, horizon = case$horizon,
+    target_date = case$target_date[keep], period = case$period[keep],
+    week = case$relative_week[keep], wave = wave_of(case$peak_date[keep]),
+    bias = rowMeans(gap), dispersion = rowMeans(gap[, case$alpha > .5, drop = FALSE]) -
+      rowMeans(gap[, case$alpha < .5, drop = FALSE]))
+}))
+around <- scored[scored$week %in% around_weeks, , drop = FALSE]
+
+# Means by week: of all peaks (by_week) and of each wave (thin lines).
+week_means <- function(x, column) as.vector(tapply(x[[column]],
+  factor(x$week, around_weeks), mean))
+by_week <- do.call(rbind, lapply(names(peak_colours), function(d) {
+  s <- shape[shape$disease == d, , drop = FALSE]
+  b <- around[around$disease == d, , drop = FALSE]
+  data.frame(disease = d, week = around_weeks, peaks = tabulate(match(s$week, around_weeks),
+    length(around_weeks)), share_of_peak = week_means(s, "value"),
+    rows = tabulate(match(b$week, around_weeks), length(around_weeks)),
+    bias = week_means(b, "bias"), dispersion = week_means(b, "dispersion"))
+}))
+wave_means <- function(x, column) do.call(rbind, lapply(split(x, list(x$disease, x$wave),
+  drop = TRUE), function(w) data.frame(disease = w$disease[1], wave = w$wave[1],
+    week = around_weeks, value = week_means(w, column))))
+shape_table <- do.call(rbind, lapply(names(peak_colours), function(d) {
+  share <- setNames(by_week$share_of_peak[by_week$disease == d], around_weeks)
+  above <- share >= .5
+  data.frame(disease = d, peaks = sum(pooled_peaks$disease == d),
+    waves = length(unique(pooled_peaks$wave[pooled_peaks$disease == d])),
+    share_minus_8 = share[["-8"]], share_plus_8 = share[["8"]],
+    # Mean weekly growth over the last 4 weeks before the peak, and in its last week.
+    growth_4_weeks = (1 / share[["-4"]])^(1 / 4) - 1, growth_last_week = 1 / share[["-1"]] - 1,
+    decline_4_weeks = 1 - share[["4"]]^(1 / 4),
+    # Weeks above half the peak: the run of such weeks around it in the mean.
+    weeks_above_half = sum(cumprod(rev(above[as.character(-8:0)]))) +
+      sum(cumprod(above[as.character(1:8)])))
+}))
+before_weeks <- (1L - shared$weeks_before_peak):0L
+window_bias <- function(x) data.frame(rows = nrow(x),
+  bias_before = mean(x$bias[x$week %in% before_weeks]),
+  bias_after_1_4 = mean(x$bias[x$week %in% 1:4]),
+  bias_after_5_8 = mean(x$bias[x$week %in% 5:8]),
+  dispersion_before = mean(x$dispersion[x$week %in% before_weeks]),
+  dispersion_after = mean(x$dispersion[x$week %in% seq_len(shared$weeks_after_peak)]))
+bias_table <- do.call(rbind, c(lapply(names(peak_colours), function(d) {
+  x <- scored[scored$disease == d, , drop = FALSE]
+  data.frame(disease = d, wave = "all", window_bias(x[x$week %in% around_weeks, ]),
+    bias_all_weeks = mean(x$bias), bias_evaluation = mean(x$bias[x$period == "evaluation"]))
+}), lapply(split(around, list(factor(around$wave, wave_order), around$disease), drop = TRUE),
+  function(x) data.frame(disease = x$disease[1], wave = x$wave[1], window_bias(x),
+    bias_all_weeks = NA_real_, bias_evaluation = NA_real_))))
+
+# Heights and timing from the latest reports of section 7.
+wave_heights <- pooled_reports %>%
+  group_by(disease, target_end_date) %>%
+  filter(n() == length(shared$pooled_locations)) %>%
+  summarise(per_100k = sum(value) / sum(population) * 1e5, .groups = "drop") %>%
+  mutate(wave = wave_of(target_end_date)) %>%
+  group_by(disease, wave) %>%
+  summarise(weeks = n(), peak_week = target_end_date[which.max(per_100k)],
+    per_100k = max(per_100k), .groups = "drop") %>%
+  arrange(disease, peak_week) %>%
+  as.data.frame()
+# The largest flu week of every state and complete season; holiday week: the week of
+# Christmas (ending December 25 to 31) or of New Year (ending January 1 to 7).
+flu_peak_weeks <- pooled_reports %>%
+  filter(disease == "flu") %>%
+  mutate(season = as.integer(format(target_end_date, "%Y")) -
+    (as.integer(format(target_end_date, "%m")) < 8)) %>%
+  filter(season >= 2022, as.Date(paste0(season + 1, "-07-25")) <= max(target_end_date)) %>%
+  arrange(location, target_end_date) %>%
+  group_by(location, season) %>%
+  slice_max(value, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  transmute(season = paste0(season, "/", substr(season + 1, 3, 4)), location,
+    state = toupper(census$abbr[match(location, census$fips)]), peak_week = target_end_date,
+    mmwr_week = lubridate::epiweek(target_end_date),
+    holiday_week = (format(target_end_date, "%m") == "12" &
+      as.integer(format(target_end_date, "%d")) >= 25) |
+      (format(target_end_date, "%m") == "01" & as.integer(format(target_end_date, "%d")) <= 7)) %>%
+  arrange(season, peak_week, state) %>%
+  as.data.frame()
+flu_peak_timing <- flu_peak_weeks %>%
+  group_by(season) %>%
+  summarise(states = n(), first_peak = min(peak_week), first_mmwr = mmwr_week[which.min(peak_week)],
+    last_peak = max(peak_week), last_mmwr = mmwr_week[which.max(peak_week)],
+    weeks_48_to_6 = sum(mmwr_week >= 48 | mmwr_week <= 6), holiday_week = sum(holiday_week),
+    .groups = "drop") %>%
+  as.data.frame()
+
+peak_results <- file.path(shared$output_dir, "results", "flu_covid_peaks")
+dir.create(peak_results, recursive = TRUE, showWarnings = FALSE)
+write.csv(by_week, file.path(peak_results, "by_week.csv"), row.names = FALSE)
+write.csv(shape_table, file.path(peak_results, "shape.csv"), row.names = FALSE)
+write.csv(bias_table, file.path(peak_results, "base_bias.csv"), row.names = FALSE)
+write.csv(wave_heights, file.path(peak_results, "wave_heights.csv"), row.names = FALSE)
+write.csv(flu_peak_weeks, file.path(peak_results, "flu_peak_weeks.csv"), row.names = FALSE)
+write.csv(flu_peak_timing, file.path(peak_results, "flu_peak_timing.csv"), row.names = FALSE)
+
+target_weeks <- range(scored$target_date)
+cairo_pdf(file.path(figure_dir, "flu_covid_peaks.pdf"), width = 13, height = 4.8,
+  family = "DejaVu Sans")
+par(mfrow = c(1, 3), mar = c(4.5, 4.8, 3, 1), oma = c(3, 0, 2, 0))
+peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
+  thin <- wave_means(x, column)
+  key <- paste(thin$disease, thin$wave)
+  thin <- thin[key %in% names(which(tapply(is.finite(thin$value), key, sum) > 3)), ]
+  if (is.null(ylim)) ylim <- c(-1, 1) * 1.05 * max(abs(c(thin$value,
+    by_week[[by_week_column]])), na.rm = TRUE)
+  plot(NA, xlim = range(around_weeks), ylim = ylim, xlab = "Week relative to the peak",
+    ylab = ylab, main = title)
+  if (ylim[1] < 0) abline(h = 0, col = "gray40")
+  abline(v = 0, col = "gray75", lty = 3)
+  for (d in names(peak_colours)) {
+    for (w in unique(thin$wave[thin$disease == d])) {
+      m <- thin[thin$disease == d & thin$wave == w, ]
+      lines(m$week, m$value, col = adjustcolor(peak_colours[[d]], .35))
+    }
+    m <- by_week[by_week$disease == d, ]
+    lines(m$week, m[[by_week_column]], col = peak_colours[[d]], lwd = 3, type = "o", pch = 16,
+      cex = .7)
+  }
+}
+peak_panel(shape, "value", "share_of_peak", "Wave shape (latest reports)",
+  "Count / peak count", ylim = c(0, 1.05))
+legend("bottom", c(paste0(peak_names, ": mean of ", shape_table$peaks, " peaks"),
+  "thin: one winter or summer"), col = c(peak_colours, "gray50"), lwd = c(3, 3, 1),
+  bty = "n", cex = .9)
+peak_panel(around, "bias", "bias", "Bias of the base", "Mean of coverage - alpha (+ too high)")
+text(-8, par("usr")[3] * .9, "too low", adj = 0, col = "gray40", cex = .9)
+text(-8, par("usr")[4] * .9, "too high", adj = 0, col = "gray40", cex = .9)
+peak_panel(around, "dispersion", "dispersion", "Dispersion of the base",
+  "Upper minus lower levels (+ too wide)")
+mtext("COVID and flu around their peaks, the 10 largest states without Florida", outer = TRUE,
+  font = 2, cex = 1.1)
+mtext(c(paste0("Peaks: local maxima of the latest reports (find_peaks()), ",
+  format(min(pooled_peaks$peak_date), "%b %Y"), " to ", format(max(pooled_peaks$peak_date),
+    "%b %Y"), "; thin: one winter (October to March) or summer (April to September)."),
+  paste0("Middle, right: ", base_model, " base, horizons ", min(shared$horizons), " to ",
+    max(shared$horizons), ", against the latest reports, target weeks ",
+    format(target_weeks[1], "%b %Y"), " to ", format(target_weeks[2], "%b %Y"),
+    ", by week relative to the nearest peak.")),
+  side = 1, outer = TRUE, line = c(.8, 1.9), cex = .75)
+invisible(dev.off())
+
+options(width = 140)
+cat("\nCOVID AND FLU AROUND THEIR PEAKS:", file.path(figure_dir, "flu_covid_peaks.pdf"),
+  "and", peak_results, "\n")
+cat("Wave shape (latest reports / peak count; growth and decline per week):\n")
+print(shape_table, row.names = FALSE, digits = 2)
+cat("\nBias and dispersion of the base (positive: too high, too wide), weeks", min(before_weeks),
+  "to 0, 1 to 4 and 5 to 8 of the peaks, and over all scored weeks:\n")
+print(bias_table, row.names = FALSE, digits = 2)
+cat("\nBy week relative to the peak:\n")
+print(by_week, row.names = FALSE, digits = 2)
+cat("\nWave heights (summed states per 100k, largest week of each winter and summer):\n")
+print(wave_heights, row.names = FALSE, digits = 3)
+cat("\nLargest flu week of every state and season (MMWR week):\n")
+print(flu_peak_timing, row.names = FALSE)
