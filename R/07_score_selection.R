@@ -368,8 +368,8 @@ for (d in diseases) for (horizon in settings$horizons) {
     matlines(score_weeks, paths, col = level_colours, lty = 1, lwd = 2)
   }
   legend_panel()
-  title_line(paste("the", pooled_label(length(settings$pooled_locations), settings),
-    "pooled, all peaks"))
+  title_line(paste0("the ", pooled_label(length(settings$pooled_locations), settings),
+    ", all peaks"))
   mtext(paste("Each line: the level's quantile of the normalized scores over the pooled",
     "locations and peaks in that week, the threshold a tracker at that level would need;",
     "flat = quantile-stable.\nScores divided by their case's median |score| (all weeks and",

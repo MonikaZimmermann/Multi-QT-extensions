@@ -618,7 +618,7 @@ count_scale_label <- function(method) switch(method,
 # set in titles.
 pooled_rows <- function(rows, settings) rows[rows$location %in% settings$pooled_locations, ,
   drop = FALSE]
-pooled_label <- function(n, settings) paste(n, "largest locations without Florida")
+pooled_label <- function(n, settings) paste(n, "pooled states")
 
 # Frozen error scale S0: Q90 of the absolute base errors in tracker units, pooled
 # over all quantile levels of the first `rounds` released rows. eta = m * S0.

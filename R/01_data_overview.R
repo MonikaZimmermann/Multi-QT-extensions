@@ -822,7 +822,7 @@ for (i in seq_len(nrow(period_bars))) {
 axis(2, at = 1:2, labels = paste(rev(names(base_start_dates)), "base"), las = 1, tick = FALSE,
   cex.axis = .95)
 mtext(paste0("Weekly hospital admissions per 100k residents, latest report (NHSN, version of ",
-  format(max(vintages$version), "%d %B %Y"), "), the 10 largest states without Florida"),
+  format(max(vintages$version), "%d %B %Y"), "), the 10 pooled states"),
   side = 3, outer = TRUE, line = .6, cex = 1.15, font = 2)
 for (disease in c("covid", "flu")) {
   d <- pooled_latest[pooled_latest$disease == disease, , drop = FALSE]
@@ -1039,9 +1039,10 @@ write.csv(flu_peak_weeks, file.path(peak_results, "flu_peak_weeks.csv"), row.nam
 write.csv(flu_peak_timing, file.path(peak_results, "flu_peak_timing.csv"), row.names = FALSE)
 
 target_weeks <- range(scored$target_date)
-cairo_pdf(file.path(figure_dir, "flu_covid_peaks.pdf"), width = 13, height = 4.8,
+levels_m <- length(pooled_cases[[1]]$alpha)
+cairo_pdf(file.path(figure_dir, "flu_covid_peaks.pdf"), width = 13, height = 5,
   family = "DejaVu Sans")
-par(mfrow = c(1, 3), mar = c(4.5, 4.8, 3, 1), oma = c(3, 0, 2, 0))
+par(mfrow = c(1, 3), mar = c(4.5, 5.6, 3, 1), oma = c(4.2, 0, 2, 0))
 peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
   thin <- wave_means(x, column)
   key <- paste(thin$disease, thin$wave)
@@ -1049,7 +1050,8 @@ peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
   if (is.null(ylim)) ylim <- c(-1, 1) * 1.05 * max(abs(c(thin$value,
     by_week[[by_week_column]])), na.rm = TRUE)
   plot(NA, xlim = range(around_weeks), ylim = ylim, xlab = "Week relative to the peak",
-    ylab = ylab, main = title)
+    ylab = "", main = title)
+  title(ylab = ylab, line = 3.1, cex.lab = 1.2)
   if (ylim[1] < 0) abline(h = 0, col = "gray40")
   abline(v = 0, col = "gray75", lty = 3)
   for (d in names(peak_colours)) {
@@ -1063,25 +1065,33 @@ peak_panel <- function(x, column, by_week_column, title, ylab, ylim = NULL) {
   }
 }
 peak_panel(shape, "value", "share_of_peak", "Wave shape (latest reports)",
-  "Count / peak count", ylim = c(0, 1.05))
+  expression(y[t] / y[peak]), ylim = c(0, 1.05))
 legend("bottom", c(paste0(peak_names, ": mean of ", shape_table$peaks, " peaks"),
   "thin: one winter or summer"), col = c(peak_colours, "gray50"), lwd = c(3, 3, 1),
   bty = "n", cex = .9)
-peak_panel(around, "bias", "bias", "Bias of the base", "Mean of coverage - alpha (+ too high)")
+# Bias and dispersion as in the notes (Bias(W) and Disp(W)), with e^alpha of the base.
+peak_panel(around, "bias", "bias", "Bias of the base",
+  expression(Bias == frac(1, m) ~ sum(e^alpha, alpha %in% A)))
 text(-8, par("usr")[3] * .9, "too low", adj = 0, col = "gray40", cex = .9)
 text(-8, par("usr")[4] * .9, "too high", adj = 0, col = "gray40", cex = .9)
 peak_panel(around, "dispersion", "dispersion", "Dispersion of the base",
-  "Upper minus lower levels (+ too wide)")
-mtext("COVID and flu around their peaks, the 10 largest states without Florida", outer = TRUE,
-  font = 2, cex = 1.1)
-mtext(c(paste0("Peaks: local maxima of the latest reports (find_peaks()), ",
-  format(min(pooled_peaks$peak_date), "%b %Y"), " to ", format(max(pooled_peaks$peak_date),
-    "%b %Y"), "; thin: one winter (October to March) or summer (April to September)."),
+  expression(Disp == frac(1, "|" * A["+"] * "|") ~ sum(e^alpha, alpha %in% A["+"]) -
+    frac(1, "|" * A["\u2212"] * "|") ~ sum(e^alpha, alpha %in% A["\u2212"])))
+text(-8, par("usr")[3] * .9, "too narrow", adj = 0, col = "gray40", cex = .9)
+text(-8, par("usr")[4] * .9, "too wide", adj = 0, col = "gray40", cex = .9)
+mtext(paste("COVID and flu around their peaks, the", pooled_label(
+  length(shared$pooled_locations), shared)), outer = TRUE, font = 2, cex = 1.1)
+mtext(c(paste0("Peaks: find_peaks() of script 01, as in every evaluation (", shape_table$peaks[1],
+  " COVID, ", shape_table$peaks[2], " flu); thin: one winter (October to March) or summer ",
+  "(April to September)."),
   paste0("Middle, right: ", base_model, " base, horizons ", min(shared$horizons), " to ",
-    max(shared$horizons), ", against the latest reports, target weeks ",
-    format(target_weeks[1], "%b %Y"), " to ", format(target_weeks[2], "%b %Y"),
-    ", by week relative to the nearest peak.")),
+    max(shared$horizons), ", all tuning and evaluation weeks (", format(target_weeks[1], "%b %Y"),
+    " to ", format(target_weeks[2], "%b %Y"), "), against the latest reports, each week at its ",
+    "nearest peak.")),
   side = 1, outer = TRUE, line = c(.8, 1.9), cex = .75)
+mtext(bquote(e^alpha * ":" ~ "share of the rows with" ~ y[t] <= b[t]^alpha * "," ~ "minus" ~
+  alpha * ";" ~ A * ":" ~ "the" ~ m == .(levels_m) ~ "levels;" ~ A["+"] * "," ~ A["\u2212"] * ":" ~
+  "the levels above and below the median."), side = 1, outer = TRUE, line = 3.3, cex = .75)
 invisible(dev.off())
 
 options(width = 140)

@@ -501,7 +501,7 @@ plot_pooled_page <- function() {
     pch = c(phase_pch, 1, rep(16, 4)), col = c(phase_colours, "gray25", rep("gray50", 4)),
     pt.cex = c(rep(1.2, 3), 2, dot_size(c(.01, .03, .1, .3))), pt.lwd = c(1, 1, 1, 2, rep(1, 4)),
     ncol = 4, bty = "n", cex = 1)
-  mtext(paste("The", pooled_label(n_pooled, settings), "pooled | Fixed-rate MultiQT:",
+  mtext(paste("The", pooled_label(n_pooled, settings), "| Fixed-rate MultiQT:",
     "calibration error vs mean quantile loss, mean over quantile levels"), side = 3,
     outer = TRUE, line = 2.2, font = 2, cex = 1.2)
   mtext(paste(tracker_label, "| means over the locations, each with its own S0 | lines join",
@@ -574,7 +574,7 @@ for (location in c(NA, "US")) for (k in seq_len(nrow(designs))) {
         text(sqrt(prod(range(rate_multipliers[positive]))), mean(limits), "No usable phase scores")
     }
   where <- if (pooled) paste("The", pooled_label(length(unique(pooled_rows(in_page(all_scores,
-    diseases[1], k), settings)$location)), settings), "pooled (multipliers of the dots)") else
+    diseases[1], k), settings)$location)), settings), "(multipliers of the dots)") else
     location_names[location]
   mtext(paste(where, "|", design_names[k], "| Fixed-rate MultiQT: loss and calibration before",
     "and after the peak"), side = 3, outer = TRUE, line = 2, cex = 1.3)

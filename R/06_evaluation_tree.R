@@ -350,7 +350,7 @@ draw_bias_panel <- function(s, xlim, show_share, methods, style) {
 }
 page_title <- function(disease, location) {
   where <- if (is.na(location)) paste("the", pooled_label(length(unique(pooled_rows(
-    scores[scores$disease == disease, ], settings)$location)), settings), "pooled") else {
+    scores[scores$disease == disease, ], settings)$location)), settings)) else {
     name <- unique(scores$location_name[scores$location == location])[1]
     paste0(name, " (", location, ")")
   }
