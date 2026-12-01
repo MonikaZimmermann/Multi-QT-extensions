@@ -2967,9 +2967,10 @@ overall ($-0.4\%$). The true three phases gain after the peaks as well.
 Development evidence from the inspected seasons.
 [Section~\ref{sec:results-phase-outside}.]
 \item \textbf{COVID and flu.} COVID waves are broad and symmetric, and the
-base's bias is close to a mirror image around the peak; flu waves are
-sharp, the base is far too low on the rise, too high only for two or three
-weeks after the peak and too low again in the tail. This is why trackers
+base's bias is close to a mirror image around the peak (mostly in the
+summer waves); flu waves are sharp, the base is far too low on the rise,
+too high only around the third week after the peak and too low again in
+the tail. This is why trackers
 calibrate flu much better than COVID. [Section~\ref{sec:results-flu-covid}.]
 \item \textbf{Longer history.} Our \texttt{windowed\_seasonal} base is
 worse than CMU's ($10\%$ more loss for COVID, $15\%$ for flu); more methods
@@ -3708,7 +3709,13 @@ Most results differ between the diseases: the trackers calibrate flu much
 better than COVID, and the phase helps COVID in a way it does not help
 flu. The waves and the base's errors around them explain much of this.
 Bias and dispersion are the signed parts of the calibration error
-\eqref{eq:evaluation-bias}.
+\eqref{eq:evaluation-bias}. The peaks are those of every evaluation
+(\texttt{find\_peaks()}, Section~\ref{sec:evaluation-design}), kept between
+the first and the last CMU forecast target week (November 2024 to November
+2026). In the 10 pooled states they fall in six waves, from January 2025 to
+September 2026: COVID in the winters 2024/25 (10 states) and 2025/26 (9)
+and the summers 2025 (9) and 2026 (3), flu in the winters 2024/25 and
+2025/26 (10 each).
 
 \begin{center}\small
 \renewcommand{\arraystretch}{1.12}
@@ -3716,40 +3723,89 @@ Bias and dispersion are the signed parts of the calibration error
 \toprule
  & COVID & Flu\\
 \midrule
-Peaks (10 states, since August 2022) & 26 & 40\\
-Count 8 weeks before / after the peak, share of the peak & .43 / .46 & .11 / .19\\
+Peaks (10 states, January 2025 to September 2026) & 31 & 20\\
+Count 8 weeks before / after the peak, share of the peak & .37 / .50 & .09 / .16\\
+Growth a week, over the 4 weeks before the peak & $+17\%$ & $+26\%$\\
+Decline a week, over the 4 weeks after the peak & $11\%$ & $24\%$\\
+Weeks above half the peak & 12 & 5\\
 \addlinespace
-Bias of the base, up to the peak (weeks $-8$ to 0) & $-0.16$ & $-0.29$\\
-\quad weeks 1 to 4 after the peak & $+0.18$ & $0.00$\\
-\quad weeks 5 to 8 after the peak & $+0.08$ & $-0.09$\\
-Dispersion of the base, up to / after the peak & $-0.04$ / $-0.01$ & $-0.17$ / $+0.13$\\
-Bias over all evaluation weeks & $-0.03$ & $-0.07$\\
+Bias of the base, up to the peak (weeks $-7$ to 0) & $-0.15$ & $-0.30$\\
+\quad weeks 1 to 4 after the peak & $+0.14$ & $-0.03$\\
+\quad weeks 5 to 8 after the peak & $+0.08$ & $-0.10$\\
+Dispersion of the base, up to / after the peak & $0.00$ / $-0.02$ & $-0.18$ / $+0.10$\\
+Bias over all evaluation weeks & $-0.02$ & $-0.07$\\
 \bottomrule
 \end{tabular}
 \end{center}
 \refstepcounter{table}\label{tab:flu-covid}
-\begin{center}\small Table \thetable: The shape of the waves (latest counts,
-peaks of \texttt{find\_peaks()}) and the CMU base around its peaks (both
-winters with CMU forecasts, horizons $0$ to $3$, against the latest
-counts); negative bias: too low, negative dispersion: too narrow
-(\path{agent/scripts/flu_covid_peaks.R}).
+\begin{center}\small Table \thetable: The shape of the waves (latest
+reports divided by the peak's count, mean over the peaks in each week) and
+the CMU base around its peaks (horizons $-1$ to $3$, filled rounds
+included, all tuning and evaluation target weeks, against the latest
+reports; each week placed at its nearest peak); negative bias: too low,
+negative dispersion: too narrow (script 01, section 8).
 \end{center}
 
 \begin{itemize}[leftmargin=*,itemsep=3pt]
 \item \textbf{COVID waves are broad and symmetric}: 8 weeks before and
-after a peak the counts are still at $43\%$ and $46\%$ of it. The base is
-too low on the rise ($-0.16$) and about as much too high after the peak
-($+0.18$ in weeks 1 to 4): its bias is close to a mirror image around the
-peak, and over a whole wave it almost cancels ($-0.03$ over the
-evaluation).
-\item \textbf{Flu waves are sharp, and they fall more slowly than they
-rise}: from $11\%$ of the peak 8 weeks before it, to $19\%$ 8 weeks after.
-The base is far too low and too narrow on the rise (bias $-0.29$, at the
-peak $-0.40$; dispersion $-0.17$): no autoregressive forecaster
-extrapolates a growth of about $30\%$ a week that ends abruptly. After the
-peak it is too high only briefly (weeks 2 and 3, up to $+0.10$), then too
-low again in the long tail ($-0.09$ in weeks 5 to 8) and too wide. Both
-winters show the same pattern.
+after a peak the counts are still at $37\%$ and $50\%$ of it, and they stay
+above half the peak for 12 weeks. The base is too low on the rise
+($-0.15$) and about as much too high after the peak ($+0.14$ in weeks 1
+to 4, $+0.08$ in weeks 5 to 8): on average its bias is close to a mirror
+image around the peak, and over the evaluation it almost cancels
+($-0.02$). The mirror comes mostly from the summer waves (2025: $-0.24$ up
+to the peak, $+0.24$ and $+0.37$ after it); in the two winters the base is
+only a little too low on the rise ($-0.05$, $-0.06$) and a little too high
+in weeks 1 to 4 ($+0.08$, $+0.11$).
+\item \textbf{Flu waves are sharp, with a long tail}: from $9\%$ of the
+peak 8 weeks before it, the counts grow by about $26\%$ a week over the
+last 4 weeks, and they stay above half the peak for only 5 weeks. Near the
+peak they fall about as fast as they rose ($33\%$ of the peak 4 weeks
+after it, $39\%$ 4 weeks before), but then more slowly: 8 weeks after the
+peak they are still at $16\%$ of it. The base is far too low and too
+narrow on the rise (bias $-0.30$, at the peak $-0.36$, the week before
+$-0.39$; dispersion $-0.18$): no autoregressive forecaster extrapolates a
+growth of a quarter a week that ends abruptly. After the peak it is too
+high only in week 3 ($+0.06$; weeks 2 and 4 about 0), then too low again
+in the long tail ($-0.10$ in weeks 5 to 8) and too wide ($+0.10$). Both
+winters show the same pattern (up to the peak $-0.35$ and $-0.23$, weeks 5
+to 8 $-0.10$ in both).
+\item \textbf{Timing and height} (Table~\ref{tab:wave-heights}; latest
+reports of the 10 states since August 2020). Flu has one winter wave: in
+every season from 2022/23 to 2025/26, each state's largest flu week fell
+between MMWR weeks 48 and 9, 35 of the 40 in weeks 48 to 6; in 2023/24 8
+of the states, in 2025/26 9, peaked in the week of Christmas or New Year.
+COVID has a winter and a late-summer wave every year. Its waves have
+become much lower: from 48.9 admissions per 100k residents in January 2022
+to 15.0, 12.0, 5.5 and 3.0 in the winters since, and in the summers from
+24.3 (2021) to 14.0, 6.8, 3.5 and 1.6 (2026). Flu peaks did not shrink:
+7.5, 6.5, 17.0 and 13.0 per 100k in the winters 2022/23 to 2025/26.
+
+\begin{center}\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & 2020/21 & 2021/22 & 2022/23 & 2023/24 & 2024/25 & 2025/26\\
+\midrule
+COVID, winter & 42.5 & 48.9 & 15.0 & 12.0 & 5.5 & 3.0\\
+COVID, next summer & 24.3 & 14.0 & 6.8 & -- & 3.5 & 1.6\\
+Flu, winter & 0.3 & 0.8 & 7.5 & 6.5 & 17.0 & 13.0\\
+Flu, MMWR weeks of the peaks & & & 48--52 & 52--9 & 5--8 & 52--6\\
+\quad in weeks 48--6 / at the holidays & & & 10 / 1 & 8 / 8 & 7 / 0 & 10 / 9\\
+\bottomrule
+\end{tabular}
+\end{center}
+\refstepcounter{table}\label{tab:wave-heights}
+\begin{center}\small Table \thetable: Height and timing of the waves, from
+the latest reports of the 10 states without the weeks of incomplete
+reporting (May to November 2024, hence no summer 2024 peak). Heights: the
+largest week of the summed states per 100k residents in each winter
+(October to March) and the next summer (April to September). Timing: the
+MMWR week (Sunday to Saturday) of each state's largest flu week per season
+(August to July), the first to the last of the 10 states, and how many
+fell in weeks 48 to 6 and in the week of Christmas or New Year (script 01,
+section 8).
+\end{center}
 \item \textbf{What this means for the methods.} For flu the base is too low
 in most weeks ($-0.07$ overall), so any tracker that learns an upward,
 wider correction calibrates much better (most trackers lower the flu
@@ -3760,8 +3816,8 @@ wrong for the whole decline, and the two signs cancel: a single
 correction cannot calibrate it, hence the small or negative calibration
 gains (Fixed MultiQT $+54\%$ at delay 0) and the value of forgetting and
 of the phase. A mirrored correction after the peak suits COVID; flu would
-need three phases: too low on the rise, briefly too high after the peak,
-too low again in the tail (Section~\ref{sec:results-phase-outside}).
+need three phases: too low on the rise, about right or briefly too high in
+the weeks after the peak, too low again in the tail (Section~\ref{sec:results-phase-outside}).
 \item \textbf{In the bar plots} (\path{multiqt_feedback_bars.pdf}, pooled:
 COVID p.~1, flu p.~7; means over the three designs). \emph{Flu:} every
 method lowers the calibration error overall (base $0.084$, methods $0.048$
@@ -3823,9 +3879,9 @@ waves~\cite{otto2024}; such waves rise and fall slowly and about
 symmetrically. That forecasts are least accurate at turning points is
 documented for the hub forecasts~\cite{mathis2024}.
 \end{itemize}
-\emph{Plot.} \path{agent/outputs/flu_covid_peaks/peak_profiles.pdf}: the
-wave shapes, and the base's bias and dispersion by week relative to the
-peak, one thin line per season or winter.
+\emph{Plot.} \path{flu_covid_peaks.pdf} (script 01, section 8): the wave
+shapes, and the base's bias and dispersion by week relative to the nearest
+peak, one thin line per wave (winter or summer).
 
 \subsection{Bias and phase probabilities}
 \label{sec:results-phase-outside}
@@ -4187,7 +4243,7 @@ Section~\ref{sec:phase-predictors} (\path{agent/scripts/production_phase/state_p
 too low in all 10 states for both diseases (COVID $-0.10$ to $-0.35$, flu
 $-0.14$ to $-0.31$); after them it is too high in all 10 for COVID ($+0.01$
 to $+0.25$) and about right on average for flu ($-0.08$ to $+0.04$; too high
-in weeks 2 and 3, too low in the tail, Section~\ref{sec:results-flu-covid}).
+in week 3, too low in the tail, Section~\ref{sec:results-flu-covid}).
 \item \textbf{The trackers do not respond alike.} Up to the COVID peaks
 Fixed MultiQT gains in 4 states (California, Texas, Georgia, North
 Carolina: $-5.5\%$ to $-10.7\%$) and loses in six (New Jersey $+20.6\%$,
