@@ -1,4 +1,4 @@
-Drift ratio (1: no drift beyond chance), the 10 largest locations without Florida and horizons -1 to 3 
+Drift ratio (1: no drift beyond chance), the 10 pooled states and horizons -1 to 3 
 
 == COVID ==
                              candidate ratio short_horizons less_drift cases
