@@ -15,7 +15,8 @@
 #   up to and after the peak: each score's alpha-quantile in the weeks up to the peak and
 #     in the weeks after it (does the threshold change sign?);
 #   MultiQT on each candidate's score at the adaptive rate (as the methods of R/04).
-# Also draws the scores of the candidates in `shown` over time (multiqt_score_stationarity/).
+# Also draws the scores of the candidates in `shown` over time (multiqt_score_stationarity/)
+# and the dispersion of their thresholds around the peaks (multiqt_score_dispersion/).
 # Run from the project root after R/01_data_overview.R: Rscript R/07_score_selection.R
 source("R/03_functions.R")
 
@@ -35,8 +36,8 @@ cores <- as.integer(Sys.getenv("MULTIQT_CORES", max(1L, parallel::detectCores() 
 result_dir <- file.path(settings$output_dir, "results", "score_selection")
 figure_dir <- file.path(settings$output_dir, "pdf")
 dir.create(result_dir, recursive = TRUE, showWarnings = FALSE)
-dir.create(file.path(figure_dir, "multiqt_score_stationarity"), recursive = TRUE,
-  showWarnings = FALSE)
+for (folder in c("multiqt_score_stationarity", "multiqt_score_dispersion"))
+  dir.create(file.path(figure_dir, folder), recursive = TRUE, showWarnings = FALSE)
 candidates <- score_candidates
 labels <- setNames(candidates$label, candidates$id)
 # The candidates of the scores over time (20 November 2026), one row each: the
@@ -317,12 +318,21 @@ mark_time <- function(case) {
     col = "gray93", border = NA)
   abline(v = as.numeric(case$peaks$peak_date), col = "gray40", lty = 3)
 }
-normalized <- function(S, alpha) {
-  x <- S[, match(levels_shown, alpha), drop = FALSE]
+normalized <- function(S, alpha, levels = levels_shown) {
+  x <- S[, match(levels, alpha), drop = FALSE]
   x / median(abs(S[is.finite(S)]))
 }
 score_weeks <- -(settings$weeks_before_peak - 1L):settings$weeks_after_peak
 plots <- lapply(results, `[[`, "plot")
+# The normalized scores of candidate id over the pooled locations of the cases `index` in the
+# weeks around their peaks: one row per case and week, one column per level of `levels`.
+pooled_weekly <- function(index, id, levels = levels_shown) do.call(rbind, lapply(
+  index[cases$location[index] %in% settings$pooled_locations], function(i) {
+    case <- plots[[i]]$case
+    S <- normalized(plots[[i]]$scores[[id]], case$alpha, levels)
+    keep <- case$relative_week %in% score_weeks & apply(is.finite(S), 1, all)
+    data.frame(week = case$relative_week[keep], S[keep, , drop = FALSE])
+  }))
 for (d in diseases) for (horizon in settings$horizons) {
   index <- which(cases$disease == d & cases$horizon == horizon)
   path <- file.path(figure_dir, "multiqt_score_stationarity", paste0(d, "_horizon", horizon,
@@ -343,13 +353,7 @@ for (d in diseases) for (horizon in settings$horizons) {
   # Pooled page: the level's quantile of the normalized scores by week relative to each peak.
   panel_layout()
   for (id in shown) {
-    weekly <- do.call(rbind, lapply(index[cases$location[index] %in%
-      settings$pooled_locations], function(i) {
-      case <- plots[[i]]$case
-      S <- normalized(plots[[i]]$scores[[id]], case$alpha)
-      keep <- case$relative_week %in% score_weeks & apply(is.finite(S), 1, all)
-      data.frame(week = case$relative_week[keep], S[keep, , drop = FALSE])
-    }))
+    weekly <- pooled_weekly(index, id)
     paths <- sapply(seq_along(levels_shown), function(j) vapply(score_weeks, function(w)
       quantile(weekly[weekly$week == w, j + 1L], levels_shown[j], na.rm = TRUE,
         names = FALSE), numeric(1)))
@@ -409,5 +413,68 @@ for (d in diseases) for (horizon in settings$horizons) {
       "feedback delay 0. Below each title: the kind of score."), side = 1, outer = TRUE,
       line = 2, cex = .75)
   }
+  invisible(dev.off())
+}
+
+# 5. DISPERSION OF THE SCORES: multiqt_score_dispersion/ -------------------------
+# For the shown candidates, each week's quantile of the normalized scores at every level over
+# the pooled locations and peaks: the threshold a tracker at that level would need (the lines
+# of the pooled page of multiqt_score_stationarity/, there for three levels). Their dispersion,
+# as that of the coverage in summarize_scores() but in score units: the mean over the levels
+# above 0.5 minus the mean over those below it, and level 0.9 minus level 0.1 (the gap between
+# the red and blue lines there). Positive: the upper levels need more than the lower ones, the
+# base is too narrow or its shift differs across the pooled cases; negative: too wide. A pure
+# shift of the base leaves both at 0. One PDF per disease and horizon, named as in
+# multiqt_score_stationarity/, with the pooled page only (a single location has only two or
+# three peaks, too few rows per week for these quantiles).
+alpha <- plots[[1]]$case$alpha
+outer_pair <- match(c(.9, .1), alpha)
+dispersion_colours <- c("black", "#CC79A7")
+dispersion_widths <- c(2.2, 1.2)
+for (d in diseases) for (horizon in settings$horizons) {
+  index <- which(cases$disease == d & cases$horizon == horizon)
+  path <- file.path(figure_dir, "multiqt_score_dispersion", paste0(d, "_horizon", horizon,
+    ".pdf"))
+  cairo_pdf(path, width = 22, height = 11, family = "DejaVu Sans")
+  layout(matrix(1:21, 3, 7, byrow = TRUE))
+  par(oma = c(3.5, 0, 3.5, 0), mar = c(4, 4.2, 3, 1), mgp = c(2.4, .7, 0), cex = .8)
+  for (id in shown) {
+    weekly <- pooled_weekly(index, id, alpha)
+    thresholds <- t(vapply(score_weeks, function(w) vapply(seq_along(alpha), function(j)
+      quantile(weekly[weekly$week == w, j + 1L], alpha[j], na.rm = TRUE, names = FALSE),
+      numeric(1)), numeric(length(alpha))))         # [week x level]
+    paths <- cbind(rowMeans(thresholds[, alpha > .5, drop = FALSE]) -
+      rowMeans(thresholds[, alpha < .5, drop = FALSE]),
+      thresholds[, outer_pair[1]] - thresholds[, outer_pair[2]])
+    if (!any(is.finite(paths))) {                # Own-target revisions, longest horizon.
+      plot.new()
+      title(main = labels[[id]])
+      mark_kind(id)
+      text(.5, .5, "Not defined at this horizon", col = "gray40")
+      next
+    }
+    plot(NA, xlim = range(score_weeks), ylim = range(-1.5, 1.5, paths, na.rm = TRUE),
+      xlab = "Week relative to the peak", ylab = "Score / median |score|", main = labels[[id]])
+    mark_kind(id)
+    abline(h = 0, col = "gray65", lty = 2)
+    abline(v = .5, col = "gray40", lty = 3)
+    usr <- par("usr")
+    text(usr[1], usr[4] * .9, " too narrow", adj = 0, col = "gray40", cex = .8)
+    text(usr[1], usr[3] * .9, " too wide", adj = 0, col = "gray40", cex = .8)
+    matlines(score_weeks, paths, col = dispersion_colours, lty = 1, lwd = dispersion_widths)
+  }
+  plot.new()
+  legend("center", legend = c("Upper minus lower levels", "Level 0.9 minus level 0.1"),
+    col = dispersion_colours, lwd = dispersion_widths, bty = "n", cex = 1.1)
+  mtext(paste0(disease_names[[d]], " | horizon ", horizon, " | the ",
+    pooled_label(length(settings$pooled_locations), settings), ", all peaks | dispersion",
+    " of the scores: upper minus lower levels"), side = 3, outer = TRUE, line = 1.5,
+    font = 2, cex = 1.1)
+  mtext(paste("Each line: the upper minus the lower levels' quantile of the normalized scores",
+    "over the pooled states and peaks in that week (thin: level 0.9 minus level 0.1, the gap",
+    "between the red and blue lines of the stationarity plots).\nPositive: base too narrow,",
+    "or shifts that differ across states and peaks; negative: too wide; flat = the width a",
+    "tracker needs stays put. Below each title: the kind of score."), side = 1, outer = TRUE,
+    line = 2, cex = .75)
   invisible(dev.off())
 }
