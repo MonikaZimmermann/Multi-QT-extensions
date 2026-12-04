@@ -263,14 +263,17 @@ mark_time <- function(case, col = "gray60") {
   abline(v = as.numeric(case$peaks$peak_date), col = col, lty = 3)
 }
 
-# 4. FORECASTS AND WEEKLY QUANTILE LOSS PER LEVEL ----------------------
+# 4. FORECASTS, WEEKLY QUANTILE LOSS AND HIDDEN OFFSET PER LEVEL ---------
 # Each level panel shows the scoring target (score_truth()) and every method's issued
-# alpha-quantile; the panel below shows that level's weekly quantile loss. One page per run
-# and method group; labels: method_labels() of the runs' settings.
-blocks <- matrix(0L, 6, 3)
+# alpha-quantile; the panels below show that level's weekly quantile loss and every method's
+# hidden offset (run$hidden, apply_methods() in R/03): its forecast before the ordering
+# projection minus the base, in the units of the forecasts (studentized trackers: sigma_t
+# times their offset; mixtures: their experts' unprojected forecasts averaged with the issued
+# weights). One page per run and method group; labels: method_labels() of the runs' settings.
+blocks <- matrix(0L, 9, 3)
 for (b in seq_along(plot_levels)) {
   r <- (b - 1L) %/% 3L
-  blocks[2L * r + 1:2, (b - 1L) %% 3L + 1L] <- c(2L * b - 1L, 2L * b)
+  blocks[3L * r + 1:3, (b - 1L) %% 3L + 1L] <- 3L * b - 2:0
 }
 # The diagnostic groups (diagnostic_groups in R/03: phase_angle and its controls) follow the
 # method groups; their methods keep their identity when forecasts coincide: a method identical
@@ -294,7 +297,7 @@ draw_forecast_pages <- function(runs, labels) for (run in runs) for (group_name 
   if (diagnostic) for (method in intersect(names(run$duplicate_of), method_names))
     legend_labels[method] <- paste0(legend_labels[method], " (identical to ",
       method_short_labels[[run$duplicate_of[[method]]]], ")")
-  layout(rbind(blocks, 2L * length(plot_levels) + 1L), heights = c(rep(c(2, 1), 3), .45))
+  layout(rbind(blocks, 3L * length(plot_levels) + 1L), heights = c(rep(c(2, 1, 1), 3), .45))
   par(oma = c(1.5, 0, 4, 0), mgp = c(2.4, .6, 0), cex = .85)
   dates <- run$case$target_date
   ticks <- date_ticks(dates)
@@ -302,7 +305,8 @@ draw_forecast_pages <- function(runs, labels) for (run in runs) for (group_name 
     j <- match(level, run$case$alpha)
     values <- vapply(method_names, function(method) run$predictions[[method]][, j], numeric(length(dates)))
     losses <- vapply(method_names, function(method) run$weekly[[method]]$loss[, j], numeric(length(dates)))
-    broken <- break_gaps(dates, values, run$truth, losses)   # Lines break at the summer 2024 gap.
+    hidden <- vapply(method_names, function(method) run$hidden[[method]][, j], numeric(length(dates)))
+    broken <- break_gaps(dates, values, run$truth, losses, hidden)   # Lines break at the summer 2024 gap.
     par(mar = c(1, 4.6, 2, 1))
     plot(dates, run$truth, type = "n", ylim = range(0, run$truth, values, na.rm = TRUE),
       xaxt = "n", xlab = "", ylab = paste0("Hospitalizations\n(", score_units, ")"),
@@ -312,12 +316,19 @@ draw_forecast_pages <- function(runs, labels) for (run in runs) for (group_name 
       lty = lty_of[method], lwd = 1.3)
     lines(broken$dates, broken[[3]], col = "black", lwd = .7)
     points(dates, run$truth, pch = 16, cex = .45)
-    par(mar = c(2.6, 4.6, .7, 1))
+    par(mar = c(.4, 4.6, .7, 1))
     plot(dates, losses[, 1], type = "n", ylim = c(0, max(1e-8, losses, na.rm = TRUE)),
       xaxt = "n", xlab = "", ylab = "Quantile\nloss")
-    axis.Date(1, at = ticks, format = "%b %Y", cex.axis = .85)
     mark_time(run$case)
     for (method in method_names) lines(broken$dates, broken[[4]][, method], col = colours[method],
+      lty = lty_of[method], lwd = 1.1)
+    # The base's hidden offset is 0: its gray line is the zero line.
+    par(mar = c(2.6, 4.6, .4, 1))
+    plot(dates, hidden[, 1], type = "n", ylim = range(0, hidden, na.rm = TRUE), xaxt = "n",
+      xlab = "", ylab = "Hidden\noffset")
+    axis.Date(1, at = ticks, format = "%b %Y", cex.axis = .85)
+    mark_time(run$case)
+    for (method in method_names) lines(broken$dates, broken[[5]][, method], col = colours[method],
       lty = lty_of[method], lwd = 1.1)
   }
   par(mar = c(0, 0, 0, 0))
@@ -328,9 +339,13 @@ draw_forecast_pages <- function(runs, labels) for (run in runs) for (group_name 
     pch = c(16, rep(NA, length(method_names))), lwd = 2, ncol = if (diagnostic) 3 else 4,
     bty = "n", text.width = NA)
   mtext(paste(plot_title(run), "|", group_name), side = 3, outer = TRUE, line = 2, font = 2, cex = 1.15)
-  mtext(paste("Issued alpha-quantile forecasts and their weekly quantile loss in", score_units,
-    "against the", truth_label, "| Vertical dotted lines: peaks | Gray: first season (not scored)"),
+  mtext(paste("Issued alpha-quantile forecasts, their weekly quantile loss against the",
+    truth_label, "and hidden offset in", score_units,
+    "| Vertical dotted lines: peaks | Gray: first season (not scored)"),
     side = 3, outer = TRUE, line = .5)
+  mtext(paste("Hidden offset: the forecast before the ordering projection minus the base",
+    "(mixtures: their experts' averaged with the issued weights)"), side = 1, outer = TRUE,
+    line = .3, cex = .9)
 }
 
 # 5. ISSUED WEIGHTS OVER TIME ---------------------------------------
@@ -921,7 +936,7 @@ plotted <- parallel::mclapply(seq_len(nrow(combinations)), function(i) {
   }
   message("Plots: ", disease, " | horizon ", horizon, " | ", feedback_names[k])
   file <- combination_file(i)
-  cairo_pdf(file.path(figure_dir, plot_folders[["forecasts"]], file), width = 18, height = 16,
+  cairo_pdf(file.path(figure_dir, plot_folders[["forecasts"]], file), width = 18, height = 21,
     family = "DejaVu Sans")
   draw_forecast_pages(runs, labels)
   dev.off()

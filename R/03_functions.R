@@ -998,16 +998,19 @@ weighted_isoreg <- function(v, w) {
 # refresh fades back to the base (Leaky MultiQT, REF-op's fast term). Week w issues
 # base + sigma[w] * (offsets + slow); both terms take the same steps, the slow one with
 # eta_slow (one rate, or one per week), and the slow term never decays.
-# Returns the adjusted forecasts in counts.
+# Returns the adjusted forecasts in counts. unprojected = TRUE: list(q, unprojected), with
+# the forecasts before the ordering projection, base + sigma[w] * (offsets + slow) mapped to
+# counts (the base in warmup weeks): unprojected - base is the hidden offset in counts.
 multiqt <- function(base, feedback, feedback_by_week, alpha, eta,
                     warmup_weeks = 0L, transform = "log1p", sigma = 1, start = 0,
-                    eta_slow = 0, fast_decay = 0, feedback_samples = NULL) {
+                    eta_slow = 0, fast_decay = 0, feedback_samples = NULL,
+                    unprojected = FALSE) {
   n <- nrow(base)
   # Only warmup weeks (e.g. S0 never initialized), or nothing to learn and start = 0:
   # keep the exact base.
   if (warmup_weeks >= n || (isTRUE(all(eta == 0)) && isTRUE(all(eta_slow == 0)) &&
     isTRUE(all(start == 0))))
-    return(base)
+    return(if (unprojected) list(q = base, unprojected = base) else base)
   if (length(eta) == 1L) eta <- rep(eta, n)
   if (length(eta_slow) == 1L) eta_slow <- rep(eta_slow, n)
   if (length(sigma) == 1L) sigma <- rep(sigma, n)
@@ -1026,7 +1029,7 @@ multiqt <- function(base, feedback, feedback_by_week, alpha, eta,
     all(is.finite(base_tracker)), all(is.finite(feedback_tracker[unlist(feedback_by_week)])))
   offsets <- rep_len(start, length(alpha))
   slow <- rep(0, length(alpha))
-  q_tracker <- base_tracker
+  q_tracker <- raw_tracker <- base_tracker
   for (week in seq_len(n)) {
     if (week <= warmup_weeks) next
     if (fast_decay > 0 && week > warmup_weeks + 1L) offsets <- offsets * (1 - fast_decay)
@@ -1043,18 +1046,23 @@ multiqt <- function(base, feedback, feedback_by_week, alpha, eta,
     # Project only the issued forecasts, NOT the offsets ("lazy" MultiQT).
     # isoreg restores quantile order: e.g., (12,10) becomes (11,11).
     # Weights (min sigma / sigma)^2: the same projection as 1 / sigma^2, without overflow.
-    q_tracker[week, ] <- if (by_level) weighted_isoreg(base_tracker[week, ] +
-      sigma[week, ] * (offsets + slow), (min(sigma[week, ]) / sigma[week, ])^2) else
-      isoreg(base_tracker[week, ] + sigma[week] * (offsets + slow))$yf
+    raw_tracker[week, ] <- base_tracker[week, ] +
+      (if (by_level) sigma[week, ] else sigma[week]) * (offsets + slow)
+    q_tracker[week, ] <- if (by_level) weighted_isoreg(raw_tracker[week, ],
+      (min(sigma[week, ]) / sigma[week, ])^2) else isoreg(raw_tracker[week, ])$yf
   }
   # Do not clip negative predictions: that would change the issued coverage indicators.
   # (The sqrt tracker maps negative values back to 0 counts, as Delphi's code does; its
   # coverage indicators above stay those of the unclipped tracker values.)
-  q <- from_tracker(q_tracker, transform)
   # Keep unchanged bases exact, so transformation roundoff cannot flip ties.
-  unchanged <- q_tracker == base_tracker
-  q[unchanged] <- base[unchanged]
-  q
+  counts <- function(x) {
+    y <- from_tracker(x, transform)
+    unchanged <- x == base_tracker
+    y[unchanged] <- base[unchanged]
+    y
+  }
+  q <- counts(q_tracker)
+  if (unprojected) list(q = q, unprojected = counts(raw_tracker)) else q
 }
 
 # Studentized median MultiQT: the base is reduced to its median b_t, and week t issues
@@ -1065,15 +1073,16 @@ multiqt <- function(base, feedback, feedback_by_week, alpha, eta,
 # qnorm(alpha), a normal forecast with sd sigma_t, or qt(alpha, window) for sigma_t from
 # the RMS of `window` residuals. The first warmup_weeks forecasts keep the original base,
 # like every method; reports on them released later are compared with it.
-# Returns the adjusted forecasts in counts.
-median_multiqt <- function(case, eta, sigma, start, warmup_weeks = 0L, transform = "log1p") {
+# Returns the adjusted forecasts in counts (unprojected = TRUE: as multiqt()).
+median_multiqt <- function(case, eta, sigma, start, warmup_weeks = 0L, transform = "log1p",
+                           unprojected = FALSE) {
   median_base <- case$base
   median_base[] <- case$base[, match(.5, case$alpha)]   # Every level: the base median.
   warmup <- seq_len(nrow(median_base)) <= warmup_weeks
   median_base[warmup, ] <- case$base[warmup, ]
   multiqt(median_base, case$feedback_observed, case$feedback_by_week, case$alpha, eta,
     warmup_weeks, transform, sigma = sigma, start = start,
-    feedback_samples = case$feedback_samples)
+    feedback_samples = case$feedback_samples, unprojected = unprojected)
 }
 
 # The base's quantile function at probability levels p (one row b of base quantiles at the
@@ -1108,17 +1117,20 @@ base_pit <- function(y, b, alpha, floor = 1e-4) {
 # each released row moves the offsets by eta * (alpha - covered), with covered = 1{y_s <=
 # issued q_s}. The PIT is the same for any increasing transform of the counts, so there
 # is no tracker transform and no S0: eta is in probability units. The first warmup_weeks
-# forecasts keep the base, as in multiqt(). Returns the forecasts in counts.
+# forecasts keep the base, as in multiqt(). Returns the forecasts in counts; unprojected =
+# TRUE: list(q, unprojected), the base quantile function at the levels alpha + offsets
+# before the ordering (within [floor, 1 - floor]).
 pit_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, warmup_weeks = 0L,
-                        floor = 1e-4, feedback_samples = NULL) {
+                        floor = 1e-4, feedback_samples = NULL, unprojected = FALSE) {
   n <- nrow(base)
   if (length(eta) == 1L) eta <- rep(eta, n)
-  if (warmup_weeks >= n || all(eta == 0)) return(base)
+  if (warmup_weeks >= n || all(eta == 0))
+    return(if (unprojected) list(q = base, unprojected = base) else base)
   stopifnot(ncol(base) == length(alpha), length(feedback) == n,
     length(feedback_by_week) == n, length(eta) == n, all(is.finite(eta)), all(eta >= 0),
     all(is.finite(base)), all(is.finite(feedback[unlist(feedback_by_week)])))
   offsets <- rep(0, length(alpha))
-  q <- base
+  q <- raw <- base
   for (week in seq_len(n)) {
     if (week <= warmup_weeks) next
     for (past_week in feedback_by_week[[week]])
@@ -1127,8 +1139,11 @@ pit_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, warmup_wee
     levels <- pmin(pmax(isoreg(alpha + offsets)$yf, floor), 1 - floor)
     # Unchanged levels keep the exact base, so roundoff cannot flip ties.
     if (any(levels != alpha)) q[week, ] <- base_quantile_function(base[week, ], alpha, levels)
+    raw_levels <- pmin(pmax(alpha + offsets, floor), 1 - floor)
+    if (any(raw_levels != alpha))
+      raw[week, ] <- base_quantile_function(base[week, ], alpha, raw_levels)
   }
-  q
+  if (unprojected) list(q = q, unprojected = raw) else q
 }
 
 # Two-phase MultiQT (phase_power, phase_oracle; notes, "A phase probability in the
@@ -1139,9 +1154,10 @@ pit_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, warmup_wee
 # with respect to each state, (1 - p_s) (alpha - covered) and p_s (alpha - covered): each
 # state learns from the weeks of its phase. eta per week, sigma per week or per week and
 # level (weighted projection); counts (identity tracker). The first warmup_weeks keep the
-# base.
+# base. unprojected = TRUE: list(q, unprojected), the forecasts before the ordering
+# projection, base + sigma_t * offsets.
 phase_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, p, sigma = 1,
-                          warmup_weeks = 0L, feedback_samples = NULL) {
+                          warmup_weeks = 0L, feedback_samples = NULL, unprojected = FALSE) {
   n <- nrow(base)
   if (length(eta) == 1L) eta <- rep(eta, n)
   if (length(sigma) == 1L) sigma <- rep(sigma, n)
@@ -1149,7 +1165,7 @@ phase_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, p, sigma
   stopifnot(length(eta) == n, all(is.finite(eta)), length(p) == n,
     all(is.finite(p) & p >= 0 & p <= 1), NROW(sigma) == n)
   rise <- decline <- rep(0, length(alpha))
-  q <- base
+  q <- raw <- base
   for (week in seq_len(n)) {
     if (week <= warmup_weeks) next
     for (past_week in feedback_by_week[[week]]) {
@@ -1159,10 +1175,11 @@ phase_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, p, sigma
       decline <- decline + p[past_week] * step
     }
     offsets <- (1 - p[week]) * rise + p[week] * decline
-    q[week, ] <- if (by_level) weighted_isoreg(base[week, ] + sigma[week, ] * offsets,
-      (min(sigma[week, ]) / sigma[week, ])^2) else isoreg(base[week, ] + sigma[week] * offsets)$yf
+    raw[week, ] <- base[week, ] + (if (by_level) sigma[week, ] else sigma[week]) * offsets
+    q[week, ] <- if (by_level) weighted_isoreg(raw[week, ],
+      (min(sigma[week, ]) / sigma[week, ])^2) else isoreg(raw[week, ])$yf
   }
-  q
+  if (unprojected) list(q = q, unprojected = raw) else q
 }
 # The probability that week t lies in the decline of a wave, learned from the recent errors
 # of the base: the mean of 1 - PIT (base_pit()) of the reports of the last `rows` rows
@@ -1404,18 +1421,25 @@ candidate_forecast <- function(candidate, case, u, t) {
 # scale of the tracker's scores per week (rolling_rate() with mult 1), so expert j learns at
 # multipliers[j] * rate_unit (Delphi's adaptive rate: multiplier .03). sigma (optional): a
 # studentized scale in counts (normalized_scale()); rate_unit is then in units of sigma.
+# Every expert bank also holds its experts' unprojected forecasts (multiqt()), in the
+# units and shape of forecasts: the hidden offsets of its mixtures (exp_weights()).
 make_rate_experts <- function(case, multipliers, rate_unit, count_scale = 1,
                               transform = "log1p", sigma = NULL, warmup_weeks = 0L) {
   n <- nrow(case$base)
   names <- paste0("m=", multipliers)
   forecasts <- array(NA_real_, c(n, length(multipliers), length(case$alpha)),
     dimnames = list(as.character(case$reference_date), names, as.character(case$alpha)))
-  for (j in seq_along(multipliers))
-    forecasts[, j, ] <- multiqt(case$base, case$feedback_observed, case$feedback_by_week,
+  unprojected <- forecasts
+  for (j in seq_along(multipliers)) {
+    x <- multiqt(case$base, case$feedback_observed, case$feedback_by_week,
       case$alpha, multipliers[j] * rate_unit, warmup_weeks, transform,
       sigma = if (is.null(sigma)) 1 else sigma,
-      feedback_samples = case$feedback_samples) / count_scale
-  list(forecasts = forecasts, birth_week = rep(1L, length(multipliers)),
+      feedback_samples = case$feedback_samples, unprojected = TRUE)
+    forecasts[, j, ] <- x$q / count_scale
+    unprojected[, j, ] <- x$unprojected / count_scale
+  }
+  list(forecasts = forecasts, unprojected = unprojected,
+    birth_week = rep(1L, length(multipliers)),
     experts = data.frame(expert = names, multiplier = multipliers))
 }
 
@@ -1432,6 +1456,7 @@ make_restart_experts <- function(case, multipliers, rate_unit, count_scale = 1,
     paste0("start=", case$reference_date[birth_week], ";m=", multiplier) else character()
   forecasts <- array(NA_real_, c(n, length(birth_week), length(case$alpha)),
     dimnames = list(as.character(case$reference_date), names, as.character(case$alpha)))
+  unprojected <- forecasts
   for (j in seq_along(birth_week)) {
     issued <- seq.int(birth_week[j], n)
     # Renumber the release schedule from the copy's birth; drop rows before it.
@@ -1439,12 +1464,14 @@ make_restart_experts <- function(case, multipliers, rate_unit, count_scale = 1,
       rows[rows >= issued[1]] - issued[1] + 1L)
     copy_sigma <- if (is.null(sigma)) 1 else if (is.matrix(sigma))
       sigma[issued, , drop = FALSE] else sigma[issued]
-    forecasts[issued, j, ] <- multiqt(case$base[issued, , drop = FALSE],
+    x <- multiqt(case$base[issued, , drop = FALSE],
       case$feedback_observed[issued], schedule, case$alpha, multiplier[j] * rate_unit[issued],
       transform = transform, sigma = copy_sigma,
-      feedback_samples = case$feedback_samples[issued]) / count_scale
+      feedback_samples = case$feedback_samples[issued], unprojected = TRUE)
+    forecasts[issued, j, ] <- x$q / count_scale
+    unprojected[issued, j, ] <- x$unprojected / count_scale
   }
-  list(forecasts = forecasts, birth_week = birth_week,
+  list(forecasts = forecasts, unprojected = unprojected, birth_week = birth_week,
     experts = data.frame(expert = names, multiplier,
       start_date = case$reference_date[birth_week]))
 }
@@ -1456,11 +1483,15 @@ make_leak_experts <- function(case, leaks, eta, count_scale = 1, transform = "lo
   names <- paste0("leak=", leaks)
   forecasts <- array(NA_real_, c(n, length(leaks), length(case$alpha)),
     dimnames = list(as.character(case$reference_date), names, as.character(case$alpha)))
-  for (j in seq_along(leaks))
-    forecasts[, j, ] <- multiqt(case$base, case$feedback_observed, case$feedback_by_week,
+  unprojected <- forecasts
+  for (j in seq_along(leaks)) {
+    x <- multiqt(case$base, case$feedback_observed, case$feedback_by_week,
       case$alpha, eta, 0L, transform, fast_decay = leaks[j],
-      feedback_samples = case$feedback_samples) / count_scale
-  list(forecasts = forecasts, birth_week = rep(1L, length(leaks)),
+      feedback_samples = case$feedback_samples, unprojected = TRUE)
+    forecasts[, j, ] <- x$q / count_scale
+    unprojected[, j, ] <- x$unprojected / count_scale
+  }
+  list(forecasts = forecasts, unprojected = unprojected, birth_week = rep(1L, length(leaks)),
     experts = data.frame(expert = names, leak = leaks))
 }
 
@@ -1468,7 +1499,8 @@ make_leak_experts <- function(case, leaks, eta, count_scale = 1, transform = "lo
 # week the expert whose issued forecasts had the smallest quantile loss, summed over the
 # levels, over the last `window` rows learned by then (each row's report as learned);
 # expert `first` before any row is learned; ties: the first. Returns the issued forecasts
-# [week x level] (counts / count_scale) and the chosen expert per week.
+# [week x level] (counts / count_scale), the chosen expert per week and, if the experts have
+# them, the chosen expert's unprojected forecasts.
 select_expert <- function(experts, case, window, count_scale = 1, first = 1L) {
   f <- experts$forecasts
   released <- unlist(case$feedback_by_week)
@@ -1486,9 +1518,13 @@ select_expert <- function(experts, case, window, count_scale = 1, first = 1L) {
   }
   chosen <- vapply(n_released, function(k) if (k == 0) as.integer(first) else
     which.min(colSums(loss[max(1L, k - window + 1L):k, , drop = FALSE])), integer(1))
-  q <- t(vapply(seq_along(chosen), function(t) f[t, chosen[t], ], numeric(dim(f)[3])))
-  dimnames(q) <- dimnames(f)[c(1, 3)]
-  list(q = q, chosen = chosen)
+  pick <- function(f) {
+    x <- t(vapply(seq_along(chosen), function(t) f[t, chosen[t], ], numeric(dim(f)[3])))
+    dimnames(x) <- dimnames(f)[c(1, 3)]
+    x
+  }
+  list(q = pick(f), chosen = chosen,
+    unprojected = if (!is.null(experts$unprojected)) pick(experts$unprojected))
 }
 
 # Polar MultiQT (polar; notes, "A shared angle for the sign"): the offset of level alpha is
@@ -1500,12 +1536,14 @@ select_expert <- function(experts, case, window, count_scale = 1, first = 1L) {
 #   m^alpha <- m^alpha - eta_t g^alpha cos(phi),
 #   phi <- phi + angle_rate * sum_alpha g^alpha m^alpha / unit_t * sin(phi).
 # The issued forecasts are projected (isoreg), the state is not, as in multiqt(); with phi
-# fixed at 0 (eps = 0, angle_rate = 0) it is Fixed MultiQT. Returns the forecasts in counts.
+# fixed at 0 (eps = 0, angle_rate = 0) it is Fixed MultiQT. Returns the forecasts in counts;
+# unprojected = TRUE: list(q, unprojected), the forecasts base + m cos(phi) before the
+# ordering projection.
 polar_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, unit, angle_rate,
-                          eps = .1, feedback_samples = NULL) {
+                          eps = .1, feedback_samples = NULL, unprojected = FALSE) {
   n <- nrow(base); a <- length(alpha)
   stopifnot(length(eta) == n, length(unit) == n, angle_rate >= 0, eps >= 0, eps < pi / 2)
-  m <- rep(0, a); phi <- eps; q <- base
+  m <- rep(0, a); phi <- eps; q <- raw <- base
   for (week in seq_len(n)) {
     for (past_week in feedback_by_week[[week]]) {
       g <- covered_share(feedback[past_week], feedback_samples[[past_week]],
@@ -1514,9 +1552,12 @@ polar_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, unit, an
       m <- m - eta[week] * g * cos(phi)
       phi <- min(max(phi + angle_rate * push, eps), pi - eps)
     }
-    if (any(m != 0)) q[week, ] <- isoreg(base[week, ] + m * cos(phi))$yf
+    if (any(m != 0)) {
+      raw[week, ] <- base[week, ] + m * cos(phi)
+      q[week, ] <- isoreg(raw[week, ])$yf
+    }
   }
-  q
+  if (unprojected) list(q = q, unprojected = raw) else q
 }
 
 # Phase-weighted MultiQT (phase_angle, phase_gam; notes, "One family" and Proposition
@@ -1579,14 +1620,19 @@ phase_weighted_multiqt <- function(base, feedback, feedback_by_week, alpha, eta,
 # Sign-flip experts (power_flip, level_flip, width_flip): the base, a tracker's forecasts
 # and its mirror, the base minus the tracker's correction, 2 b_t - q_t, levels sorted. All
 # [week x level] in counts / count_scale; experts named base, tracker and mirror.
-flip_bank <- function(base, tracker, case) {
+# tracker_unprojected: the tracker's unprojected forecasts; the mirror's are 2 b_t minus
+# them (not sorted).
+flip_bank <- function(base, tracker, case, tracker_unprojected) {
   mirror <- t(apply(2 * base - tracker, 1, sort))
-  forecasts <- aperm(array(c(base, tracker, mirror), c(nrow(base), ncol(base), 3L)),
-    c(1, 3, 2))
-  dimnames(forecasts) <- list(as.character(case$reference_date), c("base", "tracker",
-    "mirror"), as.character(case$alpha))
-  list(forecasts = forecasts, birth_week = rep(1L, 3L),
-    experts = data.frame(expert = c("base", "tracker", "mirror")))
+  bank <- function(tracker, mirror) {
+    x <- aperm(array(c(base, tracker, mirror), c(nrow(base), ncol(base), 3L)), c(1, 3, 2))
+    dimnames(x) <- list(as.character(case$reference_date), c("base", "tracker", "mirror"),
+      as.character(case$alpha))
+    x
+  }
+  list(forecasts = bank(tracker, mirror),
+    unprojected = bank(tracker_unprojected, 2 * base - tracker_unprojected),
+    birth_week = rep(1L, 3L), experts = data.frame(expert = c("base", "tracker", "mirror")))
 }
 
 # 6. EXPONENTIAL WEIGHTING OF EXPERTS --------------------------------------
@@ -1617,7 +1663,9 @@ flip_bank <- function(base, tracker, case) {
 # The first warmup_weeks forecasts keep the base and their reports are not replayed.
 # Returns the mixture q [week x level] in counts / count_scale, the issued weights
 # [week x expert x level, or x 1 if common], the lambda used at each issue week and the
-# experts' forecasts it weighs (experts$forecasts).
+# experts' forecasts it weighs (experts$forecasts); if the experts have unprojected
+# forecasts, also the mixture's: theirs averaged with the issued weights, before the
+# crossing repair (the base where the mixture issues the base: warmup, no active expert).
 exp_weights <- function(experts, base, feedback, feedback_by_week, alpha,
                         lambda = "learned", centered = FALSE, sharing = TRUE, H = 8L,
                         share = 1 / (2 * H), per_quantile = TRUE, lambda_start = 2.72,
@@ -1646,6 +1694,7 @@ exp_weights <- function(experts, base, feedback, feedback_by_week, alpha,
   log_mass <- function(x) apply(x, 2, function(v) max(v) + log(sum(exp(v - max(v)))))
   retired <- rep(FALSE, k)
   q <- base
+  raw <- if (!is.null(experts$unprojected)) base
   for (week in seq_len(n)) {
     admitted <- which(birth < week & !retired)
     if (learn && week > warmup_weeks) for (past in feedback_by_week[[week]]) {
@@ -1738,18 +1787,21 @@ exp_weights <- function(experts, base, feedback, feedback_by_week, alpha,
     if (length(active) && week > warmup_weeks) {
       stopifnot(all(is.finite(p)), max(abs(colSums(p) - 1)) < 1e-10)
       current <- matrix(forecasts[week, active, ], length(active), a)
+      issued_weights <- p[active, rep(seq_len(columns), length.out = a), drop = FALSE]
       # Weight first, then repair crossings of per-level mixtures. Keep an all-base mixture exact.
       if (all(current == rep(base[week, ], each = length(active)))) {
         q[week, ] <- base[week, ]
       } else {
-        mixture <- colSums(current * p[active, rep(seq_len(columns), length.out = a), drop = FALSE])
+        mixture <- colSums(current * issued_weights)
         q[week, ] <- if (per_quantile) isoreg(mixture)$yf else mixture
       }
+      if (!is.null(raw)) raw[week, ] <- colSums(matrix(experts$unprojected[week, active, ],
+        length(active), a) * issued_weights)
     }
     weights[week, , ] <- p
     lambda_used[week, ] <- learning_rate
   }
-  list(q = q, weights = weights, lambda = lambda_used, experts = forecasts)
+  list(q = q, weights = weights, lambda = lambda_used, experts = forecasts, unprojected = raw)
 }
 
 # 7. THE RECALIBRATION METHODS OF SCRIPT 04 --------------------------------------
@@ -2082,7 +2134,16 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   feedback <- case$feedback_observed / count_scale
   adjust <- function(counts, eta, warmup_weeks) multiqt(counts, case$feedback_observed,
     case$feedback_by_week, case$alpha, eta, warmup_weeks, transform,
-    feedback_samples = case$feedback_samples) / count_scale
+    feedback_samples = case$feedback_samples, unprojected = TRUE)
+  # Every method's unprojected forecasts (counts / count_scale): its forecasts before the
+  # ordering projection (multiqt()); a mixture's: its experts' averaged with the issued weights
+  # (exp_weights()). The run returns the hidden offsets, unprojected - base. issue(): a
+  # tracker's forecasts and unprojected forecasts (list(q, unprojected) in counts).
+  unprojected <- list(original = base)
+  issue <- function(method, x) {
+    predictions[[method]] <<- x$q / count_scale
+    unprojected[[method]] <<- x$unprojected / count_scale
+  }
 
   # Every tracker learns at Delphi's adaptive rate (REF-op's fast term), untuned:
   # adaptive_multiplier times the 90% quantile of its own absolute scores over the last
@@ -2095,21 +2156,21 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   count_unit <- memo("count unit", unit(tracker_score(case, transform)))
   predictions <- list(original = base)
   if (want("fixed", "oracle_target") || scored)
-    predictions$fixed <- adjust(case$base, rate_of(count_unit), 0L)
+    issue("fixed", adjust(case$base, rate_of(count_unit), 0L))
   # Leaky MultiQT (Delphi's leak; REF-op's fast term without its slow term): Fixed MultiQT
   # whose offsets shrink by the fraction leak at every issue week before its update
   # (multiqt(): fast_decay), so a correction that new reports do not refresh fades back to
   # the base: a ridge penalty on the offsets (notes, "The leak as a ridge penalty").
   if (want("leaky") || scored)
-    predictions$leaky <- multiqt(case$base, case$feedback_observed, case$feedback_by_week,
+    issue("leaky", multiqt(case$base, case$feedback_observed, case$feedback_by_week,
       case$alpha, rate_of(count_unit), 0L, transform, fast_decay = params$leak,
-      feedback_samples = case$feedback_samples) / count_scale
+      feedback_samples = case$feedback_samples, unprojected = TRUE))
   # Polar MultiQT (polar_multiqt()): Fixed MultiQT's lengths at its adaptive rate and one
   # angle for all levels that can turn the sign of the whole correction.
   if (want("polar"))
-    predictions$polar <- polar_multiqt(case$base, case$feedback_observed,
+    issue("polar", polar_multiqt(case$base, case$feedback_observed,
       case$feedback_by_week, case$alpha, rate_of(count_unit), count_unit,
-      params$polar_angle_rate, params$polar_eps, case$feedback_samples) / count_scale
+      params$polar_angle_rate, params$polar_eps, case$feedback_samples, unprojected = TRUE))
   # Fixed and Leaky MultiQT on the log1p tracker, whatever the tracker of the other methods,
   # at the adaptive rate of their log1p scores. The log1p tracker issues (1 + b) * exp(offset)
   # - 1: its correction is multiplicative.
@@ -2117,9 +2178,9 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
     log_rate <- rate_of(unit(tracker_score(case, "log1p")))
     log_tracker <- function(...) multiqt(case$base, case$feedback_observed,
       case$feedback_by_week, case$alpha, log_rate, 0L, "log1p", ...,
-      feedback_samples = case$feedback_samples) / count_scale
-    if (want("fixed_log")) predictions$fixed_log <- log_tracker()
-    if (want("leaky_log")) predictions$leaky_log <- log_tracker(fast_decay = params$leak)
+      feedback_samples = case$feedback_samples, unprojected = TRUE)
+    if (want("fixed_log")) issue("fixed_log", log_tracker())
+    if (want("leaky_log")) issue("leaky_log", log_tracker(fast_decay = params$leak))
   }
   # Delphi's REF-op (method_parameters()): Fixed MultiQT's update on its own sqrt tracker,
   # with Delphi's rolling rates from the rows learned so far (adaptive_rate(), no replay;
@@ -2129,30 +2190,33 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
     tracker <- par("ref_op", "ref_op_transform")
     rate <- function(multiplier, rounds, floor) adaptive_rate(case,
       par("ref_op", multiplier), rounds, floor, tracker)
-    predictions$ref_op <- multiqt(case$base, case$feedback_observed, case$feedback_by_week,
+    issue("ref_op", multiqt(case$base, case$feedback_observed, case$feedback_by_week,
       case$alpha, rate("ref_op_multiplier", par("ref_op", "ref_op_window"),
         par("ref_op", "ref_op_floor")), 0L, tracker,
       eta_slow = rate("ref_op_slow_multiplier", Inf, 0),
       fast_decay = par("ref_op", "ref_op_fast_decay"),
-      feedback_samples = case$feedback_samples) / count_scale
+      feedback_samples = case$feedback_samples, unprojected = TRUE))
   }
   # Fixed MultiQT on the sqrt tracker at the adaptive rate (REF-op without its slow term and
   # leak).
-  if (want("sqrt_adaptive")) predictions$sqrt_adaptive <- multiqt(case$base,
+  if (want("sqrt_adaptive")) issue("sqrt_adaptive", multiqt(case$base,
     case$feedback_observed, case$feedback_by_week, case$alpha,
     rate_of(unit(tracker_score(case, "sqrt"))), 0L, "sqrt",
-    feedback_samples = case$feedback_samples) / count_scale
+    feedback_samples = case$feedback_samples, unprojected = TRUE))
   # Delphi's flu prod (method_parameters()): Fixed MultiQT on sqrt(counts per 100k) with a
   # constant rate; no S0 and no warmup. Unchanged forecasts keep the exact base.
   if (want("sqrt_constant") || scored) {
     per_100k <- choose_count_scale(case, "population")$scale
     tracked <- multiqt(case$base / per_100k, case$feedback_observed / per_100k,
       case$feedback_by_week, case$alpha, par("sqrt_constant", "sqrt_constant_rate"), 0L, "sqrt",
-      feedback_samples = scale_samples(case$feedback_samples, per_100k))
-    q <- tracked * per_100k
-    unchanged <- tracked == case$base / per_100k
-    q[unchanged] <- case$base[unchanged]
-    predictions$sqrt_constant <- q / count_scale
+      feedback_samples = scale_samples(case$feedback_samples, per_100k), unprojected = TRUE)
+    in_counts <- function(x) {
+      y <- x * per_100k
+      unchanged <- x == case$base / per_100k
+      y[unchanged] <- case$base[unchanged]
+      y
+    }
+    issue("sqrt_constant", lapply(tracked, in_counts))
   }
   # Studentized median MultiQT (median_multiqt()): Fixed MultiQT's coverage indicator
   # and update on the base median b_t, issued as b_t + sigma_t * offsets.
@@ -2186,28 +2250,28 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   median_rate <- function(scale) rate_of(unit(tracker_score(case, transform, scale,
     median_matrix)))
   if (want("studentized"))
-    predictions$studentized <- median_multiqt(case, median_rate(sigma$scale),
-      sigma$scale, start, median_warmup_weeks, transform) / count_scale
+    issue("studentized", median_multiqt(case, median_rate(sigma$scale),
+      sigma$scale, start, median_warmup_weeks, transform, unprojected = TRUE))
   # sigma_t from the width of the base: no feedback lag, so no warmup beyond S0's. This
   # sigma_t is a normal sd, so it starts from normal quantiles: the base's own interval.
   if (want("studentized_base"))
-    predictions$studentized_base <- median_multiqt(case, median_rate(base_sigma$scale),
+    issue("studentized_base", median_multiqt(case, median_rate(base_sigma$scale),
       base_sigma$scale, qnorm(case$alpha), max(s0$warmup_weeks, base_sigma$warmup_weeks),
-      transform) / count_scale
+      transform, unprojected = TRUE))
   # Residual sigma frozen at its first issued value: additive MultiQT on the median.
   # It separates reducing the base to its median from studentizing.
   constant_sigma <- sigma$scale[median_warmup_weeks + 1L]
   if (want("median_constant"))
-    predictions$median_constant <- median_multiqt(case, median_rate(constant_sigma),
-      constant_sigma, start, median_warmup_weeks, transform) / count_scale
+    issue("median_constant", median_multiqt(case, median_rate(constant_sigma),
+      constant_sigma, start, median_warmup_weeks, transform, unprojected = TRUE))
   # Median start: the same two methods (rate, scale, feedback and warmup) with all quantiles
   # starting at the median (offsets 0) instead of the normal (or t) quantiles.
   if (want("studentized_zero"))
-    predictions$studentized_zero <- median_multiqt(case, median_rate(sigma$scale),
-      sigma$scale, 0, median_warmup_weeks, transform) / count_scale
+    issue("studentized_zero", median_multiqt(case, median_rate(sigma$scale),
+      sigma$scale, 0, median_warmup_weeks, transform, unprojected = TRUE))
   if (want("median_constant_zero"))
-    predictions$median_constant_zero <- median_multiqt(case, median_rate(constant_sigma),
-      constant_sigma, 0, median_warmup_weeks, transform) / count_scale
+    issue("median_constant_zero", median_multiqt(case, median_rate(constant_sigma),
+      constant_sigma, 0, median_warmup_weeks, transform, unprojected = TRUE))
   # Studentized MultiQT on the full base: offsets start at 0 (the base) and are issued as
   # b_t^alpha + sigma_t * offsets, with one scale per week (the base width; isoreg) or one
   # per level (weighted isoreg): the RMS of that level's recent residuals y - b^alpha.
@@ -2215,32 +2279,34 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   full <- function(scales, warmup_weeks = s0$warmup_weeks) multiqt(case$base,
     case$feedback_observed, case$feedback_by_week, case$alpha,
     rate_of(unit(tracker_score(case, transform, scales))), warmup_weeks, transform,
-    sigma = scales, feedback_samples = case$feedback_samples) / count_scale
+    sigma = scales, feedback_samples = case$feedback_samples, unprojected = TRUE)
   if (want("studentized_full"))
-    predictions$studentized_full <- full(base_sigma$scale)
+    issue("studentized_full", full(base_sigma$scale))
   # The tracker of width_flip: half the base IQR (half_iqr_sigma()), bounded like the base
   # width; a helper, not issued.
   if (want("width_flip"))
-    predictions$studentized_iqr <- full(bound(half_iqr_sigma(case)))
+    issue("studentized_iqr", full(bound(half_iqr_sigma(case))))
   # The residual scales exist once median_min_rows residuals are released, as for the median.
   if (want("studentized_level_rms", "level_flip") || scored)
-    predictions$studentized_level_rms <- full(bound(level_residual_sigma(case,
+    issue("studentized_level_rms", full(bound(level_residual_sigma(case,
       params$median_window, params$median_min_rows, settings$scale_floor, transform,
-      params$residual_estimator)), median_warmup_weeks)
+      params$residual_estimator)), median_warmup_weeks))
   # The PIT of the base: offsets on the probability scale (pit_multiqt()) at the adaptive
   # rate of |PIT - alpha|; the same for either tracker, the same warmup as Fixed MultiQT.
   if (want("studentized_pit"))
-    predictions$studentized_pit <- pit_multiqt(case$base, case$feedback_observed,
+    issue("studentized_pit", pit_multiqt(case$base, case$feedback_observed,
       case$feedback_by_week, case$alpha, rate_of(unit(pit_score(case))), s0$warmup_weeks,
-      feedback_samples = case$feedback_samples) / count_scale
+      feedback_samples = case$feedback_samples, unprojected = TRUE))
 
   # What if we knew the true peak? Hindsight benchmark: bypass correction for postpeak
   # targets, even if issued prepeak (each week's nearest peak). Setting eta=0 instead
   # would only freeze the accumulated offset.
   if (want("oracle_target")) {
     predictions$oracle_target <- predictions$fixed
+    unprojected$oracle_target <- unprojected$fixed
     after_peak <- which(case$target_date > case$peak_date)
     predictions$oracle_target[after_peak, ] <- base[after_peak, ]
+    unprojected$oracle_target[after_peak, ] <- base[after_peak, ]
   }
 
   # Several trackers: weight their forecasts. Rate grid: one persistent expert per
@@ -2305,8 +2371,12 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   if (want("leaky_select", "leaky_weighted")) {
     leak_bank <- make_leak_experts(case, params$leak_grid, rate_of(count_unit), count_scale,
       transform)
-    if (want("leaky_select")) predictions$leaky_select <- select_expert(leak_bank, case,
-      params$leak_window, count_scale, match(params$leak, params$leak_grid))$q
+    if (want("leaky_select")) {
+      chosen <- select_expert(leak_bank, case, params$leak_window, count_scale,
+        match(params$leak, params$leak_grid))
+      predictions$leaky_select <- chosen$q
+      unprojected$leaky_select <- chosen$unprojected
+    }
     if (want("leaky_weighted")) mixtures$leaky_weighted <- mix("leaky_weighted",
       weigh("leaky_weighted", leak_bank, per_quantile = FALSE))
   }
@@ -2331,7 +2401,7 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
     scaled_unit <- unit(tracker_score(case, transform, studentized$scale))
     scaled[[scale_name]] <- list(scale = studentized$scale, warmup = warmup, unit = scaled_unit)
     if (want(names_of[1]) || (scale_name == "power" && want("power_flip")))
-      predictions[[names_of[1]]] <- full(studentized$scale, warmup)
+      issue(names_of[1], full(studentized$scale, warmup))
     if (want(names_of[2:3])) {
       grid <- make_rate_experts(case, settings$expert_multipliers, scaled_unit, count_scale,
         transform, studentized$scale, warmup)
@@ -2356,10 +2426,13 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   score_bank <- NULL
   if (scored) {
     experts <- score_experts
-    forecasts <- aperm(vapply(predictions[experts], identity, base), c(1, 3, 2))
-    dimnames(forecasts) <- list(as.character(case$reference_date), experts,
-      as.character(case$alpha))
-    score_bank <- list(forecasts = forecasts, birth_week = rep(1L, length(experts)),
+    bank <- function(x) {
+      x <- aperm(vapply(x[experts], identity, base), c(1, 3, 2))
+      dimnames(x) <- list(as.character(case$reference_date), experts, as.character(case$alpha))
+      x
+    }
+    score_bank <- list(forecasts = bank(predictions), unprojected = bank(unprojected),
+      birth_week = rep(1L, length(experts)),
       experts = data.frame(expert = experts, start_date = case$reference_date[1]))
     if (want("score_equal")) mixtures$score_equal <- mix("score_equal",
       weigh("score_equal", score_bank, lambda = 0, per_quantile = FALSE))
@@ -2375,7 +2448,7 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
     width_flip = "studentized_iqr")
   for (method in intersect(names(flips), methods))
     mixtures[[method]] <- mix(method, weigh(method, flip_bank(base,
-      predictions[[flips[[method]]]], case)))
+      predictions[[flips[[method]]]], case, unprojected[[flips[[method]]]])))
   # Two-phase MultiQT on the power scale (phase_multiqt()): one state for the rise and one
   # for the decline of a wave, mixed by the probability of a decline. phase_power: that
   # probability from the recent errors of the base (decline_probability()); phase_oracle:
@@ -2384,11 +2457,11 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
     power <- scaled$power
     phase <- function(p) phase_multiqt(case$base, case$feedback_observed,
       case$feedback_by_week, case$alpha, rate_of(power$unit), p, power$scale,
-      power$warmup, feedback_samples = case$feedback_samples) / count_scale
+      power$warmup, feedback_samples = case$feedback_samples, unprojected = TRUE)
     if (want("phase_power"))
-      predictions$phase_power <- phase(decline_probability(case, params$phase_rows))
-    if (want("phase_oracle")) predictions$phase_oracle <- phase(ifelse(
-      is.finite(case$relative_week), as.numeric(case$relative_week > 0), .5))
+      issue("phase_power", phase(decline_probability(case, params$phase_rows)))
+    if (want("phase_oracle")) issue("phase_oracle", phase(ifelse(
+      is.finite(case$relative_week), as.numeric(case$relative_week > 0), .5)))
   }
   # Bias and phase probabilities (R/05_phase_probabilities.R; notes, "The angle from a phase
   # probability", "Bias and phase probabilities"), on the power scale at the
@@ -2420,9 +2493,17 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
     unavailable <- list(available = FALSE, reason = "no phase inputs for this location")
     angle <- cbind(shared = c(1, 1), flip = c(1, -1))
     one <- matrix(1, 1, 1, dimnames = list(NULL, "offset"))
+    # Unprojected forecasts: the diagnostics' raw, base plus the issued components.
     run_angle <- function(method, x) {
-      if (is.null(ph)) { predictions[[method]] <<- base * NA; diagnostics[[method]] <<- unavailable }
-      else { r <- x(); predictions[[method]] <<- r$q; diagnostics[[method]] <<- r$diagnostics }
+      if (is.null(ph)) {
+        predictions[[method]] <<- unprojected[[method]] <<- base * NA
+        diagnostics[[method]] <<- unavailable
+      } else {
+        r <- x()
+        predictions[[method]] <<- r$q
+        unprojected[[method]] <<- r$diagnostics$raw
+        diagnostics[[method]] <<- r$diagnostics
+      }
     }
     angle_with <- function(p) function() {
       P2 <- cbind(1 - p, p)
@@ -2457,6 +2538,7 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
       truth <- pmin(pmax(truth, .005), 1)
       r <- hidden_with(truth, function(t, s) truth[s, ])()
       predictions$hidden_oracle <- r$q
+      unprojected$hidden_oracle <- r$diagnostics$raw
       diagnostics$hidden_oracle <- r$diagnostics
     }
     for (method in intersect(names(params$angle_control_rates), methods))
@@ -2471,29 +2553,37 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
       outside(matrix(1, n_rows, 1), function(t, s) params$phase_slow + (1 - 2 * ph$p_bias[t])^2,
         one, 1, TRUE))
   }
-  for (method in names(mixtures)) predictions[[method]] <- mixtures[[method]]$q
+  for (method in names(mixtures)) {
+    predictions[[method]] <- mixtures[[method]]$q
+    unprojected[[method]] <- mixtures[[method]]$unprojected
+  }
   # The first-start control has exactly the same birth rule as the restart copies.
   if (want("restart_persistent")) {
-    predictions$restart_persistent <- base
+    predictions$restart_persistent <- unprojected$restart_persistent <- base
     if (length(fixed_restarts$birth_week)) {
       issued <- seq.int(fixed_restarts$birth_week[1], nrow(base))
       predictions$restart_persistent[issued, ] <- fixed_restarts$forecasts[issued, 1, ]
+      unprojected$restart_persistent[issued, ] <- fixed_restarts$unprojected[issued, 1, ]
     }
   }
   # Each outer tracker has its own offsets and learns from its OWN final forecasts.
   # Its state stays continuous when new restart copies join the underlying mixture.
   for (method in intersect(names(outer_inner), methods))
-    predictions[[method]] <- adjust(predictions[[outer_inner[[method]]]] * count_scale,
-      par(method, "outer_multiplier") * s0$scale, s0$warmup_weeks)
+    issue(method, adjust(predictions[[outer_inner[[method]]]] * count_scale,
+      par(method, "outer_multiplier") * s0$scale, s0$warmup_weeks))
   # Only the methods asked for (and the score bank's members); helpers computed for another
   # method (e.g. the half-IQR tracker of width_flip) are not issued.
   predictions <- predictions[intersect(method_names, union(c("original", methods),
     if (scored) score_experts))]
+  # hidden: every issued method's hidden offset [week x level] in counts / count_scale, its
+  # unprojected forecasts minus the base (0 for the base; NA where the method has no forecasts).
+  stopifnot(all(names(predictions) %in% names(unprojected)))
+  hidden <- lapply(unprojected[names(predictions)], function(u) u - base)
   # expert_forecasts: the experts each mixture weighs [week x expert x level] in counts /
   # count_scale (04's weight pages).
   list(case = case, scaling = scaling, s0 = s0, sigma = sigma, base_sigma = base_sigma,
     median_warmup_weeks = median_warmup_weeks,
-    constant_sigma = constant_sigma, predictions = predictions,
+    constant_sigma = constant_sigma, predictions = predictions, hidden = hidden,
     diagnostics = diagnostics[intersect(names(diagnostics), names(predictions))],
     weights = lapply(mixtures, `[[`, "weights"), lambda = lapply(mixtures, `[[`, "lambda"),
     expert_forecasts = lapply(mixtures, `[[`, "experts"),
@@ -2563,7 +2653,7 @@ rerun_methods <- function(case, settings, params, methods, cache = NULL, weeks =
     target
   }
   last <- run_at(max(weeks))
-  parts <- c("predictions", "weights", "lambda", "expert_forecasts")
+  parts <- c("predictions", "hidden", "weights", "lambda", "expert_forecasts")
   issued <- lapply(last[parts], function(part) lapply(part, blank))
   # Diagnostics (phase_angle, phase_gam and their controls): every per-week part from row t
   # of the replay at t, as the forecasts, including the scale sigma that replay used; the
