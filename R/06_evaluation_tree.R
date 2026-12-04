@@ -12,7 +12,7 @@
 # Run from the project root after R/04_methods.R, which scores every location, horizon and
 # feedback design of both diseases: Rscript R/06_evaluation_tree.R. Also draws
 # multiqt_feedback_bars.pdf: every method under each feedback design, side by side (with
-# diagnostic controls below phase_angle and phase_hidden, not ranked), and
+# diagnostic controls below phase_angle and phase_gam, not ranked), and
 # multiqt_feedback_bars_corrected.pdf: each design next to its corrected version. The tree and
 # multiqt_feedback_bars.pdf use the three designs without corrected labels.
 # Order of the workflow: 00 -> 01 -> 02 / 04 -> 06.
@@ -24,26 +24,23 @@ prepared <- read_prepared(settings)       # The base model's prepared data and o
 scores <- read.csv(file.path(settings$output_dir, "results", "peak_reasoning",
   "summary_scores_all_locations.csv"),
   colClasses = c(location = "character"))
-# The diagnostic controls of phase_angle and phase_hidden (diagnostic_groups in R/03): scored
-# by R/04 for its forecast pages, never candidates or rows of the tree. Five of them are rows
-# of the feedback bars (section 4), below the method they test (bar_control_parent), with
+# The diagnostic controls of phase_angle and phase_gam (diagnostic_groups in R/03):
+# scored by R/04 for its forecast pages, never candidates or rows of the tree. Four of them are
+# rows of the feedback bars (section 4), below the method they test (bar_control_parent), with
 # these labels; bar_control_notes: one footnote line per tested method.
 bar_controls <- c(angle_slow_only = "Control: slow offset only (0.1x rate)",
   angle_abs = "Control: no reversals (|1 - 2p_t|)",
   angle_rate_only = "Control: probability-dependent rate only",
-  hidden_uniform = "Control: equal probabilities (rate/3)",
-  hidden_issued_weights = "Control: issued probabilities P_s")
+  hidden_uniform = "Control: equal probabilities (rate/3)")
 bar_control_parent <- c(angle_slow_only = "phase_angle", angle_abs = "phase_angle",
-  angle_rate_only = "phase_angle", hidden_uniform = "phase_hidden",
-  hidden_issued_weights = "phase_hidden")
+  angle_rate_only = "phase_angle", hidden_uniform = "phase_gam")
 bar_control_notes <- c(
   phase_angle = paste("Control rows below Angle + slow offset: diagnostics of phase_angle, not",
     "methods, never ranked. Slow offset only: p_t fixed at 1/2. No reversals: multiplier",
     "|1 - 2p_t|. Rate only: one tracker at {0.1 + (1 - 2p_t)^2} x rate, no multiplier at",
     "issuance."),
-  phase_hidden = paste("Control rows below Hidden-phase model: diagnostics of phase_hidden, not",
-    "methods, never ranked. Equal probabilities: 1/3 per phase (one tracker at rate/3). Issued",
-    "probabilities: reports learned with P_s, not the revised W_{s,t}."))
+  phase_gam = paste("Control row below Three phases: phase GAM: diagnostic of phase_gam, not a",
+    "method, never ranked. Equal probabilities: 1/3 per phase (one tracker at rate/3)."))
 scores <- scores[!scores$method %in% setdiff(unlist(diagnostic_groups),
   c(unlist(method_groups), names(bar_controls))), ]
 # Scores and prepared data of another feedback protocol (R/03_functions.R) are not combined.
@@ -489,7 +486,7 @@ for (lower in names(lower_panels)) {
 # one axis per page, up to 1.15 times the 95th percentile of the absolute reductions (a
 # bar beyond it ends in "<" or ">"), and the share of cases with a smaller loss than the
 # base to the right; coverage-error panels on one axis from 0, dashed: the base. Colours:
-# tradeoff_colours (R/03), lighter for the later designs. Below phase_angle and phase_hidden,
+# tradeoff_colours (R/03), lighter for the later designs. Below phase_angle and phase_gam,
 # their controls (bar_controls, section 1), in their colours of 04's forecast pages
 # (diagnostic_colours).
 bar_methods <- c(intersect(unique(unlist(method_groups)), c(tree_candidates, reference_methods)),

@@ -193,7 +193,7 @@ method_labels <- function(p) {
     hidden_oracle = "Three free phases, the true phase in hindsight (rise / overshoot 1-4 / tail)",
     phase_angle = paste0("Angle + slow offset (", p$phase_slow, "), probability that the base is ",
       "too high (R/05)"),
-    phase_hidden = "Hidden-phase model: three free phases, updated weights (R/05)",
+    phase_gam = "Three free phases, probabilities from two logistic GAMs (R/05)",
     # The controls of phase_angle (angle_controls in R/03): same power scale, adaptive rate and
     # warmup; each learns from its own issued forecasts.
     setNames(paste0("Power MultiQT (", p$angle_control_rates, "\u00d7 rate",
@@ -203,11 +203,9 @@ method_labels <- function(p) {
       "; |1 - 2p| in forecast and update: no reversals)"),
     angle_rate_only = paste0("Power MultiQT (probability-dependent rate only: {", p$phase_slow,
       " + (1 - 2p_t)\u00b2} \u00d7 rate at learning, no multiplier at issuance)"),
-    # The controls of phase_hidden (hidden_controls in R/03).
-    hidden_uniform = paste("Hidden phases, equal probabilities 1/3 at issuance and learning",
+    # The control of phase_gam (hidden_controls in R/03).
+    hidden_uniform = paste("Three phases, equal probabilities 1/3 at issuance and learning",
       "(= one tracker at rate/3)"),
-    hidden_issued_weights = paste("Hidden-phase model learned with the issued probabilities P_s",
-      "(no revised assignments)"),
     # The expert banks of the scaled trackers (scaled_methods in R/03), rates in multiples of
     # the rolling scale of their scores: the rate grid and the most recent weekly starts.
     unlist(lapply(names(scale_titles), function(scale) setNames(paste0(scale_titles[[scale]], ": ",
@@ -246,7 +244,7 @@ plot_title <- function(run) paste(run$case$disease, "| horizon", run$case$horizo
   if (transform == "log1p") "log1p(counts) updates" else "raw-count updates",
   "| feedback", feedback_label(run$case$feedback_delay, run$case$feedback_revised,
     isTRUE(run$case$feedback_corrected)))
-# Plots leave out a method without forecasts here (phase_angle and phase_hidden outside the
+# Plots leave out a method without forecasts here (phase_angle and phase_gam outside the
 # pooled locations; two such methods count as twins) and a method whose identical twin is
 # drawn in the same plot.
 has_forecasts <- function(run, method) any(is.finite(run$predictions[[method]]))
@@ -285,8 +283,8 @@ draw_forecast_pages <- function(runs, labels) for (run in runs) for (group_name 
   diagnostic <- group_name %in% names(diagnostic_groups)
   method_names <- if (diagnostic) Filter(function(method) has_forecasts(run, method),
     page_groups[[group_name]]) else shown_methods(run, page_groups[[group_name]])
-  # No page for a group whose own methods have no forecasts here (phase_angle and
-  # phase_hidden at the US and other locations outside the pooled ones).
+  # No page for a group whose own methods have no forecasts here (phase_angle and phase_gam at
+  # the US and other locations outside the pooled ones).
   own <- if (diagnostic) setdiff(page_groups[[group_name]], "original") else
     names(home_group)[home_group == group_name]
   if (!any(vapply(own, has_forecasts, logical(1), run = run))) next
@@ -634,7 +632,7 @@ draw_weight_pages <- function(runs) for (run in runs) {
     line = 3.8, cex = .8)
   }
   draw_component_page(run)
-  draw_hidden_page(run)
+  for (method in phase_models) draw_hidden_page(run, method)
 }
 
 # Angle + slow offset: probability and contributions, after a location's weight pages (the
@@ -732,9 +730,9 @@ draw_component_page <- function(run, method = "phase_angle") {
     outer = TRUE, line = 1.6, cex = .82)
 }
 
-# Hidden-phase model: probability and contributions, after the angle page (the issued
-# components of phase_hidden, phase_weighted_multiqt(diagnostics = TRUE) in R/03; notes,
-# "Three phases"). Top: the issued probabilities P_t^k of rise, overshoot and tail. Below, the
+# Three phases: probability and contributions, after the angle page, for phase_gam (the issued
+# components, phase_weighted_multiqt(diagnostics = TRUE) in
+# R/03; notes, "Three phases"). Top: the issued probabilities P_t^k of rise, overshoot and tail. Below, the
 # feedback assigned to each phase: per learning week t, summed over the rows s learned that
 # week, the learning weights W_{s,t}^k (solid) and the probabilities P_s^k those rows were
 # issued with (dashed); re-run: the totals of the replay at each cutoff, which re-learns every
@@ -748,7 +746,7 @@ draw_component_page <- function(run, method = "phase_angle") {
 phase_colours <- c(rise = "#0072B2", overshoot = "#D55E00", tail = "#009E73")
 hidden_inches <- c(probability = 2.6, assigned = 3, states = 4.4, contributions = 5.6,
   forecast = 4.4, key = 1.8)
-draw_hidden_page <- function(run, method = "phase_hidden") {
+draw_hidden_page <- function(run, method) {
   d <- run$diagnostics[[method]]
   if (is.null(d) || !isTRUE(d$available)) return(invisible(NULL))
   dates <- run$case$target_date
@@ -851,7 +849,8 @@ draw_hidden_page <- function(run, method = "phase_hidden") {
     pch = c(NA, NA, NA, NA, 16, NA, NA, 16), pt.cex = .5, ncol = 2, bty = "n", cex = .95,
     xjust = .5, yjust = .5)
   plot.new()                                             # The free space of the page.
-  mtext("Hidden-phase model: probability and contributions", side = 3, outer = TRUE,
+  mtext(paste0(method_short_labels[[method]], ": probability and contributions"), side = 3,
+    outer = TRUE,
     line = 2.4, font = 2, cex = 1.3)
   mtext(plot_title(run), side = 3, outer = TRUE, line = .9, cex = .9)
   mtext(c(paste("Issued at each target date from its cutoff (re-run: from that week's replay).",

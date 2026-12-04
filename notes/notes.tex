@@ -79,20 +79,14 @@ Section~\ref{sec:feedback-designs}; implementation, weighting and
 evaluation symbols are defined where they are used.
 
 \paragraph{Pathwise view.}
-The base forecasts come from stochastic models (quantile autoregressions,
-for example), but once a forecast is issued it is a fixed vector of
-numbers, and every recursion of these notes is a deterministic function of
-the forecasts and reports seen so far. ``Deterministic'' means here that no
-probability model is assumed for how the outcomes $y_t$, the base forecasts
-$b_t$ or the reports arise; it does not mean that the world is
-deterministic. The statements below hold for each realized sequence, even
-one chosen by an adversary, so any stochastic model, the base's own
-included, is a special case. This is the setting of MultiQT~\cite{multiqt}
-and of the quantile tracker~\cite{pid}. It suits recalibration: the base's
-probability model is exactly what is in doubt, the distribution of the
-outcomes shifts over a season and the reports are revised, so a guarantee
-that leaned on a model of the outcomes would rest on what is being
-corrected.
+Once issued, a base forecast is a fixed vector of numbers, and every
+recursion of these notes is a deterministic function of the forecasts and
+reports seen so far: no probability model is assumed for $y_t$, $b_t$ or
+the reports. The statements hold for every realized sequence, even an
+adversarial one, as for MultiQT~\cite{multiqt} and the quantile
+tracker~\cite{pid}. This suits recalibration: the base's probability model
+is what is in doubt, the outcomes shift over a season and the reports are
+revised.
 
 The guarantee is long-run empirical coverage: if $|y_t-b_t^\alpha|\le R$
 for all $t$ and $\alpha$, then for every level
@@ -102,19 +96,15 @@ for all $t$ and $\alpha$, then for every level
  +\sqrt{\frac{m}{T}+\frac{2Rm^{3/2}}{\eta\,d_\A T}},\qquad
  d_\A=\min_{\alpha\in\A}\min(\alpha,1-\alpha)
 \]
-(their Theorem~1; their Proposition~7 adds a constant feedback delay).
-That is the price of the pathwise view: the bound is an average over all
-rounds and says nothing about coverage in a given week, and with $m=23$
-levels and about $100$ rounds per case the term $\sqrt{m/T}\approx0.5$
-alone allows a coverage gap of $0.5$ at every level, whatever the rate.
-Over our seasons it does not constrain coverage. Probability therefore
-enters where results are interpreted:
-Section~\ref{sec:quantile-stability} asks what a tracker needs from a score
-if the outcomes do have conditional distributions, and
-Section~\ref{sec:mixture-bootstrap} checks how much a comparison depends
-on the weeks scored. Coverage and quantile loss are evaluated
-empirically, and differences between methods are those of one realized
-sequence.
+(their Theorem~1, for a constant rate $\eta$; their Proposition~7 adds a
+constant feedback delay). The bound averages over all rounds and says
+nothing about a given week; with $m=23$ levels and about $100$ rounds per
+case the term $\sqrt{m/T}\approx0.5$ alone allows a coverage gap of $0.5$
+at every level, so over our seasons it does not constrain coverage, and
+the adaptive rate $\eta_t$ (Section~\ref{sec:learning-rates}) is not
+covered as stated. Probability enters only where results are interpreted
+(Sections~\ref{sec:quantile-stability} and~\ref{sec:mixture-bootstrap});
+differences between methods are those of one realized sequence.
 
 \clearpage
 \section{Methodological notes}
@@ -171,37 +161,15 @@ Loss depends on distance from the threshold; the update depends only
 on which side contains the observation.
 
 \subsubsection{Residual coordinates}
-The signed residual score recovers standard MultiQT:
-\begin{equation}
- S_t^{\std,\alpha}(y)=y-b_t^\alpha,\qquad
- r_t^{\std,\alpha}=y_t-b_t^\alpha.
- \label{eq:standard-score}
-\end{equation}
-Its threshold $\theta_t^\alpha$ defines the forecast endpoint and coverage:
-\begin{align}
- \{y:S_t^{\std,\alpha}(y)\le\theta_t^\alpha\}
- &=(-\infty,b_t^\alpha+\theta_t^\alpha]
- =(-\infty,q_t^{\std,\alpha}],\label{eq:residual-inversion}\\
- \cov_t^{\std,\alpha}
- &=\ind\{r_t^{\std,\alpha}\le\theta_t^\alpha\}.
- \label{eq:standard-coverage}
-\end{align}
-Thus
-\begin{equation}
- \tilde\theta_{t+1}^\alpha=\tilde\theta_t^\alpha
- -\eta\bigl(\ind\{r_t^{\std,\alpha}\le\theta_t^\alpha\}-\alpha\bigr),
- \label{eq:residual-update}
-\end{equation}
-with the same loss in residual coordinates:
-\begin{equation}
- \ell_t^\std(\theta)
- =\sum_{\alpha\in\A}\rho_\alpha(b_t^\alpha+\theta^\alpha,y_t)
- =\sum_{\alpha\in\A}\rho_\alpha(\theta^\alpha,r_t^{\std,\alpha}).
- \label{eq:standard-loss}
-\end{equation}
-For one level there is no ordering constraint, so this is scalar
-quantile tracking. For several levels, evaluate the subgradient at the
-projected state and apply it to the hidden state.
+The signed residual score $S_t^{\std,\alpha}(y)=y-b_t^\alpha$, with
+$r_t^{\std,\alpha}=y_t-b_t^\alpha$, recovers standard MultiQT: its
+threshold $\theta_t^\alpha$ gives the set $(-\infty,q_t^{\std,\alpha}]$,
+$\cov_t^{\std,\alpha}=\ind\{r_t^{\std,\alpha}\le\theta_t^\alpha\}$, the
+update~\eqref{eq:pid-update} is~\eqref{eq:standard-update}, and the loss is
+$\sum_\alpha\rho_\alpha(b_t^\alpha+\theta^\alpha,y_t)
+=\sum_\alpha\rho_\alpha(\theta^\alpha,r_t^{\std,\alpha})$. For one level
+this is scalar quantile tracking; for several, the subgradient is
+evaluated at the projected state and applied to the hidden state.
 
 \subsubsection{Studentized residuals and their objective}
 Choose finite, positive scales $\sigma_t^\alpha$ from information
@@ -252,16 +220,9 @@ outcome-unit loss in $u$: that gradient has an additional factor
 $\sigma_t^\alpha$.
 
 \subsubsection{Ordering and projection}
-Ordering always concerns the returned forecasts. For standard residuals,
-\begin{align}
- C_t^\std&=\K-b_t,\qquad b_t+\theta\in\K
- \ \Longleftrightarrow\ \theta\in C_t^\std,
- \label{eq:standard-constraint}\\
- \theta^{\alpha_i}-\theta^{\alpha_{i+1}}
- &\le b_t^{\alpha_{i+1}}-b_t^{\alpha_i},\qquad i=1,\ldots,m-1.
- \label{eq:standard-adjacent}
-\end{align}
-For studentized residuals, collect the scales in
+Ordering always concerns the returned forecasts. For standard residuals
+the constraint set is $C_t^\std=\K-b_t$. For studentized residuals,
+collect the scales in
 $A_t=\diag(\sigma_t^{\alpha_1},\ldots,\sigma_t^{\alpha_m})$. Then
 \begin{equation}
  C_t^\stu=\{u:b_t+A_tu\in\K\}=A_t^{-1}(\K-b_t).
@@ -281,16 +242,10 @@ Changing variables to $q=b_t+A_tu$ yields weighted isotonic regression:
  {(\sigma_t^\alpha)^2},
  \label{eq:weighted-projection}
 \end{equation}
-For positive-definite $W$, write
-$\Pi_\K^W(v)=\argmin_{q\in\K}(q-v)^\top W(q-v)$ for weighted
-projection. Then the equivalent projection identity is
-\begin{equation}
- b_t+A_t\Pi_{A_t^{-1}(\K-b_t)}(\tilde u_t)
- =\Pi_\K^{A_t^{-2}}(b_t+A_t\tilde u_t).
- \label{eq:projection-identity}
-\end{equation}
-Weights $1/(\sigma_t^\alpha)^2$ follow from Euclidean projection in
-score coordinates; ordinary residual coordinates give equal weights.
+written $q_t^\stu=\Pi_\K^{A_t^{-2}}(b_t+A_t\tilde u_t)$, with
+$\Pi_\K^W(v)=\argmin_{q\in\K}(q-v)^\top W(q-v)$: the weights
+$1/(\sigma_t^\alpha)^2$ come from Euclidean projection in score
+coordinates; residual coordinates give equal weights.
 
 \subsubsection{Common and constant scales}
 \label{sec:common-scales}
@@ -317,10 +272,10 @@ state; changing only the current rate does not reproduce that effect.
 The equivalence carries the pathwise guarantee
 (Section~\ref{sec:notation}) over to a common scale: Theorem~1
 of~\cite{multiqt} holds for $b_t/\sigma_t$ and $y_t/\sigma_t$, with $R$
-a bound on $|y_t-b_t^\alpha|/\sigma_t$, which the lower clip of the
-scales at $.05S_0$ (Section~\ref{sec:studentized-code-updates}) keeps
-finite. Rescaling leaves coverage unchanged, so the bound applies to
-$q_t^\stu$.
+a bound on $|y_t-b_t^\alpha|/\sigma_t$, which the lower bounds of the
+scales (Section~\ref{sec:studentized-code-updates}) keep finite.
+Rescaling leaves coverage unchanged, so the bound applies to $q_t^\stu$
+(for a constant rate, as in Section~\ref{sec:notation}).
 
 \textcolor{red}{to check:}
 
@@ -335,17 +290,20 @@ for $c=1$ if and only if
  \label{eq:scale-band}
 \end{equation}
 that is, $\alpha\sigma_t^\alpha$ is nondecreasing and
-$(1-\alpha)\sigma_t^\alpha$ nonincreasing in $\alpha$. Ties occur both
-above and below $y_t$, and a larger tied block needs only its adjacent
-pairs, so~\eqref{eq:scale-band} for every adjacent pair is equivalent to
-the inward-flow condition of their Lemma~2. Their Proposition~5 then
-applies as for a common scale: the gradient is still $\cov-\alpha$, and
-the loss~\eqref{eq:student-loss} is the MultiQT loss of the studentized
-residuals, restorative by their Lemma~1 with
-$R=\max_{t,\alpha}|r_t^{\stu,\alpha}|$. If the scales satisfy
-\eqref{eq:scale-band} at every round, the bound of
-Section~\ref{sec:notation} holds with this $R$; otherwise inward flow can
-fail. For the hub levels the band is $[.4,1.015]$ from $.01$ to $.025$,
+$(1-\alpha)\sigma_t^\alpha$ nonincreasing in $\alpha$.
+% Commented out on 2 December 2026 (user request): not yet checked by the user.
+% Ties occur both
+% above and below $y_t$, and a larger tied block needs only its adjacent
+% pairs, so~\eqref{eq:scale-band} for every adjacent pair is equivalent to
+% the inward-flow condition of their Lemma~2. Their Proposition~5 then
+% applies as for a common scale: the gradient is still $\cov-\alpha$, and
+% the loss~\eqref{eq:student-loss} is the MultiQT loss of the studentized
+% residuals, restorative by their Lemma~1 with
+% $R=\max_{t,\alpha}|r_t^{\stu,\alpha}|$. If the scales satisfy
+% \eqref{eq:scale-band} at every round, the bound of
+% Section~\ref{sec:notation} holds with this $R$; otherwise inward flow can
+% fail.
+For the hub levels the band is $[.4,1.015]$ from $.01$ to $.025$,
 $[.9,1.1]$ from $.45$ to $.5$ and $[.985,2.5]$ from $.975$ to $.99$:
 below the median the scales may fall steeply towards it but rise only
 slowly, and the reverse above it. U-shaped scales, of the kind of the
@@ -353,8 +311,7 @@ spread scale of \texttt{studentized\_spread}
 (Section~\ref{sec:studentized-code-updates}), stay in the band in most
 weeks: the derivative scales of the centred asinh and mirror log
 of~\cite{vst} in $56\%$ and $93\%$ of the evaluation weeks for COVID ($65\%$
-and $95\%$ for flu; $h=2$, delay 0). The level RMS scales of the recent
-errors (Table~\ref{tab:scores-tested}) are in the band in only $43\%$ ($44\%$).
+and $95\%$ for flu; $h=2$, delay 0).
 
 \subsubsection{Scores from transformations}
 \label{sec:transform-scores}
@@ -388,7 +345,9 @@ the forecast median instead, $\sigma_t=(1+b_t^{.5})^{1-\lambda}$ is one
 scale for all levels and keeps the band. Per-level Box-Cox scales grow
 with the level and break its lower-tail bound in almost every week (in
 the band in under $1\%$ of the evaluation weeks): the exact transform keeps
-inward flow, its derivative version does not.
+inward flow, its derivative version leaves the band.
+% Before 2 December 2026: ``its derivative version does not'' (keep inward flow),
+% which rested on the commented-out band claim above.
 
 The scores tested, among them the transforms of Uniejewski~\cite{vst},
 are listed in Section~\ref{sec:scores-tested}.
@@ -551,39 +510,21 @@ report per round, leaving out the projection,
  \tilde\theta_{t+1}=(1-\delta)\tilde\theta_t-\eta g_t,\qquad g_t=\cov_t-\alpha.
  \label{eq:leak-update}
 \end{equation}
-It is a subgradient step on the quantile loss plus a ridge penalty.
-Take the loss of round $t$ with a quadratic penalty on the correction,
+It is a subgradient step on the quantile loss plus a ridge penalty,
 \begin{equation}
  \ell_t^\lambda(\theta)=\rho_\alpha(b_t+\theta,y_t)+\frac\lambda2\theta^2,
- \qquad\lambda>0.
+ \qquad\lambda>0:
  \label{eq:leak-ridge}
 \end{equation}
-Its subgradient in $\theta$ is the subgradient of the quantile loss
-\eqref{eq:score-gradient} at $z=b_t+\theta$ plus the gradient of the
-penalty:
-\[
- \partial_\theta\ell_t^\lambda(\theta)\ni g_t(\theta)+\lambda\theta,\qquad
- g_t(\theta)=\ind\{y_t\le b_t+\theta\}-\alpha .
-\]
-The first term is $1-\alpha$ if the outcome is covered and $-\alpha$ if not;
-the second grows with the size of the correction. A subgradient step of
-size $\eta$ from the hidden state, with $g_t=g_t(\tilde\theta_t)$ the
-coverage error of the issued forecast, is
-\[
- \tilde\theta_{t+1}=\tilde\theta_t-\eta\bigl(g_t+\lambda\tilde\theta_t\bigr)
- =(1-\eta\lambda)\,\tilde\theta_t-\eta g_t :
-\]
-the usual MultiQT step $-\eta g_t$, which moves the correction towards the
-$\alpha$-quantile (up after a miss, down after a cover), and a pull
-$-\eta\lambda\tilde\theta_t$ towards zero, the base, in proportion to the
-correction. This is the leaky update~\eqref{eq:leak-update} with
-$\delta=\eta\lambda$. Over all levels the penalty is $\frac\lambda2\norm{\tilde\theta}^2$, and
-the projection is unchanged; for a studentized score the same holds for
-$\tilde u_t$ in units of $\sigma_t$. The leak is thus weight decay, a
-Tikhonov penalty that pulls the correction towards zero, that is towards
-the base. In adaptive filtering the same device is the leaky LMS
-algorithm, which minimizes the mean squared error plus a ridge
-term~\cite{leaky-lms}. Four consequences:
+with the subgradient $g_t+\lambda\theta$ of~\eqref{eq:score-gradient} plus
+the penalty, a step of size $\eta$ from the hidden state is
+$\tilde\theta_{t+1}=(1-\eta\lambda)\tilde\theta_t-\eta g_t$: the MultiQT
+step and a pull towards the base in proportion to the correction, the
+leaky update with $\delta=\eta\lambda$. Over all levels the penalty is
+$\frac\lambda2\norm{\tilde\theta}^2$ and the projection is unchanged; for a
+studentized score the same holds for $\tilde u_t$. The leak is weight
+decay towards the base, the leaky LMS algorithm of adaptive
+filtering~\cite{leaky-lms}. Three consequences:
 \begin{itemize}[leftmargin=*,itemsep=2pt]
 \item \textbf{Bounded correction.} Since $|g_t|\le\max(\alpha,1-\alpha)$,
 \eqref{eq:leak-update} started at zero keeps
@@ -605,40 +546,21 @@ weighted sum of the past coverage errors with effective memory
 $1/\delta=10$ rounds (half-life $\log2/(-\log.9)\approx6.6$ rounds). The
 weekly starts of \texttt{restart\_recent}, which keep the last eight
 copies, are a sharp-cutoff version of the same idea.
-\item \textbf{Bayesian view.} With the asymmetric Laplace likelihood
-$p(y_t\mid\theta)\propto\exp\{-\rho_\alpha(b_t+\theta,y_t)/\tau\}$ of
-Bayesian quantile regression~\cite{yu-moyeed} and the prior
-$\theta\sim N(0,\tau/\lambda)$, $\ell_t^\lambda/\tau$ is the negative log
-posterior of one round: the leaky tracker is an online stochastic-gradient
-estimate of the posterior mode, with the prior centred at the base, and
-$\lambda$ is the prior precision relative to the likelihood scale $\tau$.
 \end{itemize}
+In Bayesian quantile regression~\cite{yu-moyeed} the penalty is a normal
+prior centred at the base, and the leaky tracker an online estimate of the
+posterior mode.
 
 \paragraph{Choosing the penalty.} The leak has one parameter,
-$\lambda=\delta/\eta$; Delphi fixes $\delta=.1$. Three routes; the last two
-are implemented (\texttt{leaky\_select}, \texttt{leaky\_weighted},
-Section~\ref{sec:single-trackers}):
-\begin{itemize}[leftmargin=*,itemsep=2pt]
-\item \textbf{Criteria for the batch problem.} On a window of $W$ rounds,
-the constant correction minimizing
-$\sum_s\rho_\alpha(b_s+\theta,y_s)+\frac\lambda2W\theta^2$ is a
-ridge-penalized quantile regression with an intercept only; $\lambda$ could
-be chosen by the Schwarz criterion with the number of interpolated
-observations as degrees of freedom~\cite{koenker-ng-portnoy}, by
-generalized approximate cross-validation~\cite{yuan-gacv}, or through a
-prior on $\lambda$ in the Bayesian model~\cite{li-xi-lin}. With one offset
-per level and 20 rounds these criteria have little to choose from (the
-effective degrees of freedom lie between 0 and 1); they would matter if
-the correction had more parameters, for example one per season phase.
-\item \textbf{Prequential choice}, the natural one online: replay the
-tracker over the last 20 rounds for a small grid of $\delta$ and keep the
-value whose issued forecasts had the smallest quantile loss, re-chosen
-every week~\cite{dawid-prequential}: a rolling tuning without a separate
-tuning season.
-\item \textbf{Mixtures}: run leaky trackers with several $\delta$ as
-experts and weight them by their recent losses
-(Section~\ref{sec:expert-weighting}).
-\end{itemize}
+$\lambda=\delta/\eta$; Delphi fixes $\delta=.1$. Batch criteria for the
+intercept-only penalized quantile regression (Schwarz~\cite{koenker-ng-portnoy},
+GACV~\cite{yuan-gacv}, a prior on $\lambda$~\cite{li-xi-lin}) have little
+to choose from with one offset per level (effective degrees of freedom
+between 0 and 1). Two online routes are implemented
+(Section~\ref{sec:single-trackers}): the prequential
+choice~\cite{dawid-prequential} of the leak whose issued forecasts had the
+smallest loss over the last 20 rounds (\texttt{leaky\_select}), and learned
+weights on a bank of leaks (\texttt{leaky\_weighted}).
 With an adaptive rate $\eta_t$, a fixed $\delta$ means the penalty
 $\lambda_t=\delta/\eta_t$, which weakens when the errors grow; a fixed
 ridge penalty needs $\delta_t=\lambda\eta_t$ instead. REF-op
@@ -653,14 +575,12 @@ from when---and in which direction---to apply it}. That helps around
 epidemic peaks, where a correction learned during the rise can become
 inappropriate during the decline.
 
-\paragraph{Why the correction can lag a peak.} Suppose the tracker has
-learned a positive correction because the base repeatedly forecast too low
-during the rise. If the base subsequently forecasts too high, that positive
-correction pushes the forecast further in the wrong direction. The tracker
-must first undo the accumulated positive correction before it can apply a
-negative one. Delayed feedback makes this reversal slower: evidence of the
-new bias arrives only with the reports. Rescaling can shrink or enlarge the
-existing correction, but \textbf{a positive scale cannot reverse its sign}.
+\paragraph{Why the correction can lag a peak.} A positive correction
+learned on the rise, when the base forecast too low, pushes the forecast
+further the wrong way once the base forecasts too high; the tracker must
+undo it before it can apply a negative one, and delayed feedback slows
+this. Rescaling can shrink or enlarge the correction, but \textbf{a
+positive scale cannot reverse its sign}.
 
 \paragraph{Why no score of the base removes the drift.} Every score of
 Table~\ref{tab:scores-tested} is increasing in $y$ and zero at the base
@@ -691,7 +611,7 @@ Section~\ref{sec:leak-ridge}), which is why they did well after peaks.
 
 \paragraph{Sign-flip experts.} For a studentized tracker with forecast
 $q_t=b_t+\sigma_tu_t$, the mirror $\bar q_t=b_t-\sigma_tu_t$ issues the same
-correction with the opposite sign (in the code $2b_t-q_t$, levels sorted).
+correction with the opposite sign.
 A mixture of the base, the tracker and its mirror, with learned weights per
 level and sharing (Section~\ref{sec:expert-weighting}), can move to the
 mirror after a peak as soon as the mirror's recent quantile losses are
@@ -705,34 +625,27 @@ That a wave falls more slowly than it rises needs no separate score: it
 changes how long each sign lasts, which the weights follow.
 
 \paragraph{A shared angle for the sign (polar MultiQT).} Write the offset of
-level $\alpha$ in polar form, $\theta_t^\alpha=m_t^\alpha\cos\varphi_t$: a
-signed length $m_t^\alpha$ per level and one angle
+level $\alpha$ in polar form, $\tilde\theta_t^\alpha=\tilde m_t^\alpha\cos\varphi_t$: a
+signed length $\tilde m_t^\alpha$ per level (a hidden state, never projected) and one angle
 $\varphi_t\in[\varepsilon,\pi-\varepsilon]$ shared by all levels
 ($\varepsilon=0.1$). An angle below $90^\circ$ keeps the sign of the
 lengths, one above $90^\circ$ reverses every level at once: the turn of the
-base's bias at a peak in one coordinate. Through $\theta$, the quantile loss
-has the subgradients $g_t^\alpha\cos\varphi_t$ in the lengths and
-$-g_t^\alpha m_t^\alpha\sin\varphi_t$ in the angle, $g_t^\alpha=\cov_t^\alpha-\alpha$.
+base's bias at a peak in one coordinate. Through $\tilde\theta$, the
+quantile loss has the subgradients $g_t^\alpha\cos\varphi_t$ in the lengths
+and $-g_t^\alpha\tilde m_t^\alpha\sin\varphi_t$ in the angle,
+$g_t^\alpha=\cov_t^\alpha-\alpha$ the coverage error of the issued forecast.
 The two coordinates learn at their own rates:
 \begin{equation}
- m_{t+1}^\alpha=m_t^\alpha-\eta_t\,g_t^\alpha\cos\varphi_t,\qquad
- \varphi_{t+1}=\varphi_t+\eta_\varphi\sum_{\alpha}g_t^\alpha\,\frac{m_t^\alpha}{s_t}\,\sin\varphi_t,
+ \tilde m_{t+1}^\alpha=\tilde m_t^\alpha-\eta_t\,g_t^\alpha\cos\varphi_t,\qquad
+ \varphi_{t+1}=\varphi_t+\eta_\varphi\sum_{\alpha}g_t^\alpha\,\frac{\tilde m_t^\alpha}{s_t}\,\sin\varphi_t,
  \label{eq:polar-update}
 \end{equation}
 with $\eta_t$ the adaptive rate of Fixed MultiQT, $s_t$ its rolling scale
 (so that $\eta_\varphi$ is unit-free) and $\varphi$ kept in
-$[\varepsilon,\pi-\varepsilon]$. The forecast is $b_t+m_t\cos\varphi_t$,
-projected onto $\K$; with $\varphi$ fixed at 0 it is Fixed MultiQT. For a
-single level the angle adds no information: the feedback is one coverage
-bit, and the step of $\theta=m\cos\varphi$ is
-\begin{equation}
- \Delta\theta_t=-\Bigl(\eta_t\cos^2\varphi_t+\eta_\varphi\frac{m_t^2}{s_t}\sin^2\varphi_t\Bigr)g_t,
- \label{eq:polar-effective-rate}
-\end{equation}
-a rate that depends on the state: fast only near $90^\circ$, where the
-correction is near zero, and back to $\eta_t$ at $0^\circ$ and $180^\circ$,
-where the gradient in the angle vanishes, so that leaving a firm sign is
-slow. Shared by all levels, the angle could learn the turn from the 23
+$[\varepsilon,\pi-\varepsilon]$. The forecast is
+$q_t=\Pi_\K(b_t+\tilde m_t\cos\varphi_t)$; with $\varphi$ fixed at 0 it is
+Fixed MultiQT. For a
+single level the angle adds nothing beyond MultiQT with an adaptive rate near $90^\circ$, based on $\eta_\varphi\tilde m_t^\alpha/s_t$, and back to $\eta_t$ at $0^\circ$ and $180^\circ$. Shared by all levels, the angle could learn the turn from the 23
 coverage errors of a week together, since around a peak every level needs
 to move the same way.
 
@@ -740,11 +653,13 @@ to move the same way.
 probability, known at the cutoff, that week $t$ lies in a decline. The
 two-phase tracker keeps one state for each phase and issues their mixture,
 \begin{equation}
- q_t^\alpha=b_t^\alpha+\sigma_t\bigl((1-p_t)\,u_t^{\mathrm r,\alpha}
- +p_t\,u_t^{\mathrm d,\alpha}\bigr)
+ q_t=\Pi_\K\bigl(b_t+\sigma_t\bigl((1-p_t)\,\tilde u_t^{\mathrm r}
+ +p_t\,\tilde u_t^{\mathrm d}\bigr)\bigr)
  \label{eq:two-phase-forecast}
 \end{equation}
-(projected onto $\K$ as in~\eqref{eq:common-scale}). The studentized loss
+(as in~\eqref{eq:common-scale}; the hidden states
+$\tilde u_t^{\mathrm r},\tilde u_t^{\mathrm d}\in\R^m$ collect the levels and
+are not projected themselves). The studentized loss
 $\rho_\alpha(q_t^\alpha,y_t)/\sigma_t$ has, by the same cancellation as
 in~\eqref{eq:scale-cancellation}, the subgradients $(1-p_t)g_t^\alpha$ and
 $p_tg_t^\alpha$ with respect to the two states, $g_t^\alpha=\cov_t^\alpha-\alpha$
@@ -776,37 +691,33 @@ predict the sign (Section~\ref{sec:results-phase}).
 \paragraph{One family.} The sign-flip experts, polar MultiQT and the
 two-phase tracker all issue
 \begin{equation}
- q_t^\alpha=b_t^\alpha+\sigma_t\sum_k w_{t,k}\,u_t^{k,\alpha}
+ q_t=\Pi_\K\Bigl(b_t+\sigma_t\sum_k w_{t,k}\,\tilde u_t^{k}\Bigr):
  \label{eq:phase-family}
 \end{equation}
-(projected onto $\K$): a few corrections $u^k$ learned by MultiQT, and
-weights $w_t$ that choose and sign them. They differ only in the number
-of corrections and in where the weights come from: the sign-flip experts
-have one correction and $w_t$ the weight of the tracker minus that of its
-mirror, learned from the delayed quantile losses; polar MultiQT one
-correction and $w_t=\cos\varphi_t$, learned from the coverage errors; the
-two-phase tracker two corrections and $w_t=(1-p_t,p_t)$. A circle or a
-sphere of directions only parametrizes $w_t$: the square roots of the
-probabilities of $K$ phases lie on the unit sphere in $\R^K$. What the
-weights need is information on the phase at the cutoff, from outside the
-feedback.
+a few corrections $\tilde u^k$ learned by MultiQT, and weights $w_t$ that
+choose and sign them: for the sign-flip experts the weight of the tracker
+minus that of its mirror, learned from the delayed losses (here the
+correction is the tracker's issued, projected $u_t$, so no tilde); for polar
+MultiQT $\cos\varphi_t$, learned from the coverage errors, with the lengths
+$\tilde m_t$ ($\sigma_t=1$); for the two-phase tracker $(1-p_t,p_t)$. What the weights need is
+information on the phase at the cutoff, from outside the feedback.
 
 \paragraph{The angle from a phase probability.} Polar MultiQT with the
 angle set from a probability $p_t$ known at the cutoff instead of learned,
 $\cos\varphi_t=1-2p_t$:
 \begin{equation}
- q_t^\alpha=b_t^\alpha+\sigma_t(1-2p_t)\,u_t^\alpha,\qquad
- u^\alpha\leftarrow u^\alpha+\eta_t(1-2p_s)\bigl(\alpha-\cov_s^\alpha\bigr)
+ q_t=\Pi_\K\bigl(b_t+\sigma_t(1-2p_t)\,\tilde u_t\bigr),\qquad
+ \tilde u^\alpha\leftarrow\tilde u^\alpha+\eta_t(1-2p_s)\bigl(\alpha-\cov_s^\alpha\bigr)
  \label{eq:phase-angle}
 \end{equation}
 for each row $s$ learned at week $t$, the subgradient step of the
-studentized quantile loss in $u$ (power scale, adaptive rate, as
+studentized quantile loss in $\tilde u$ (power scale, adaptive rate, as
 \texttt{phase\_power}). It is the two-phase tracker with the decline
 correction tied to minus the rise correction: both phases train one
-correction, and at $p_t=\frac12$ the forecast is the base and $u$ does not
-learn. \texttt{phase\_angle} adds a slow per-level offset $c$ below the
-angle,
-$q_t^\alpha=b_t^\alpha+\sigma_t\bigl(c_t^\alpha+(1-2p_t)u_t^\alpha\bigr)$,
+correction, and at $p_t=\frac12$ the forecast is the base and $\tilde u$
+does not learn. \texttt{phase\_angle} adds a slow per-level offset $\tilde c$
+below the angle,
+$q_t=\Pi_\K\bigl(b_t+\sigma_t\bigl(\tilde c_t+(1-2p_t)\tilde u_t\bigr)\bigr)$,
 learned at a tenth of the rate, as REF-op's slow term
 (Section~\ref{sec:reference-benchmarks}): it keeps a correction of one sign
 when $p_t$ says nothing.
@@ -817,606 +728,380 @@ $P_t=(P_t^{\mathrm{rise}},P_t^{\mathrm{over}},P_t^{\mathrm{tail}})$ of the
 rise (weeks up to the nearest peak), the overshoot (weeks 1 to 4 after it)
 and the tail (week 5 on), the free version learns one correction per phase,
 \begin{equation}
- q_t^\alpha=b_t^\alpha+\sigma_t\sum_{k}P_t^k u_t^{k,\alpha},\qquad
- u^{k,\alpha}\leftarrow u^{k,\alpha}+\eta_tP_s^k\bigl(\alpha-\cov_s^\alpha\bigr),
+ q_t=\Pi_\K\Bigl(b_t+\sigma_t\sum_{k}P_t^k\,\tilde u_t^{k}\Bigr),\qquad
+ \tilde u^{k,\alpha}\leftarrow\tilde u^{k,\alpha}+\eta_tP_s^k\bigl(\alpha-\cov_s^\alpha\bigr).
  \label{eq:three-phase}
 \end{equation}
 The angle~\eqref{eq:phase-angle} is the signed version, one correction with
 the fixed signs $(1,-1,-1)$ and $p_t=P_t^{\mathrm{over}}+P_t^{\mathrm{tail}}$.
 
-\begin{proposition}[Phase-weighted coverage]
-\label{prop:phase-weighted}
-Fix a level $\alpha$ and number the learned rows $s=1,\dots,n$ in the
-order they are learned, $C_s=\ind\{y_s\le q_s^\alpha\}$ the coverage of
-the issued forecast by the label learned (an indicator or a corrected
-label, Proposition~\ref{prop:corrected-labels}). Let the correction be
-built from states $z_1,\dots,z_J$ (per level), where learning row $s$
-moves $z_j$ by $\eta\rho_j\,\omega_{s,j}(\alpha-C_s)$, with a rate factor
-$\rho_j>0$ and a weight $\omega_{s,j}\in[-1,1]$ fixed when row $s$ is
-learned. If every state stays bounded, $|z_j|\le B_j$, then
-\begin{equation}
- \Bigl|\sum_{s=1}^n\omega_{s,j}\,(C_s-\alpha)\Bigr|\le\frac{2B_j}{\eta\rho_j},
- \qquad j=1,\dots,J,
- \label{eq:phase-weighted}
-\end{equation}
-for every sequence of counts and weights. In particular:
-\begin{enumerate}[label=(\alph*),leftmargin=*,itemsep=2pt]
-\item free phases ($z_k=u^k$, $\omega_{s,k}=P_s^k\ge0$,
-$\sum_kP_s^k=1$): within every phase, the coverage weighted by the phase
-probabilities, $\sum_sP_s^kC_s/\sum_sP_s^k$, approaches $\alpha$ as
-$\sum_sP_s^k$ grows, and so does the overall coverage (the sum over the
-phases);
-\item the tied angle ($\omega_s=1-2p_s$): only the contrast
-$\sum_s(1-2p_s)(C_s-\alpha)$ is bounded; the overall coverage is not;
-\item the angle with a slow offset ($\omega_{s,1}=1$ at rate $\rho_1$,
-$\omega_{s,2}=1-2p_s$): the overall sum and the contrast are bounded, hence
-both phase sums,
-$\sum_s(1-p_s)(C_s-\alpha)$ and $\sum_sp_s(C_s-\alpha)$, the overall one
-with the larger constant $2B_1/(\eta\rho_1)$.
-\end{enumerate}
-\end{proposition}
-
-\begin{proof}
-The states are not projected, so
-$z_{j,\mathrm{end}}-z_{j,1}=\eta\rho_j\sum_s\omega_{s,j}(\alpha-C_s)$, and
-$|z_j|\le B_j$ gives~\eqref{eq:phase-weighted}. (a) follows with
-$\omega_{s,k}=P_s^k$ and summing over $k$; (b) is the case $J=1$; (c) by
-writing the phase weights as combinations of the weights of the states:
-$1-p_s=\frac12\bigl(1+(1-2p_s)\bigr)$, $p_s=\frac12\bigl(1-(1-2p_s)\bigr)$.
-\end{proof}
-
-The guarantee holds for the weights used, whatever they are, as long as
-they are fixed when a row is learned: the phase probabilities known at the
-row's cutoff, or the updated (smoothed) probabilities known when its report
-arrives. It becomes coverage within the true phases only insofar as the
-weights approach the phase indicators. It is a guarantee of the
-group-conditional kind~\cite{gibbs-cherian-candes,bastani2022}, with soft,
-data-dependent groups. Bounded states are assumed, as for MultiQT itself; a
-phase whose weights stay near zero is corrected slowly, so the bound can be
-large for it.
+% Commented out on 2 December 2026 (user request): not yet checked by the user.
+% \begin{proposition}[Phase-weighted coverage]
+% \label{prop:phase-weighted}
+% Fix a level $\alpha$ and number the learned rows $s=1,\dots,n$ in the
+% order they are learned, $C_s=\ind\{y_s\le q_s^\alpha\}$ the coverage of
+% the issued forecast by the label learned (an indicator or a corrected
+% label, Proposition~\ref{prop:corrected-labels}). Let the correction be
+% built from states $z_1,\dots,z_J$ (per level), where learning row $s$
+% moves $z_j$ by $\eta\rho_j\,\omega_{s,j}(\alpha-C_s)$, with a rate factor
+% $\rho_j>0$ and a weight $\omega_{s,j}\in[-1,1]$ fixed when row $s$ is
+% learned. If every state stays bounded, $|z_j|\le B_j$, then
+% \begin{equation}
+%  \Bigl|\sum_{s=1}^n\omega_{s,j}\,(C_s-\alpha)\Bigr|\le\frac{2B_j}{\eta\rho_j},
+%  \qquad j=1,\dots,J,
+%  \label{eq:phase-weighted}
+% \end{equation}
+% for every sequence of counts and weights. In particular:
+% \begin{enumerate}[label=(\alph*),leftmargin=*,itemsep=2pt]
+% \item free phases ($z_k=u^k$, $\omega_{s,k}=P_s^k\ge0$,
+% $\sum_kP_s^k=1$): within every phase, the coverage weighted by the phase
+% probabilities, $\sum_sP_s^kC_s/\sum_sP_s^k$, approaches $\alpha$ as
+% $\sum_sP_s^k$ grows, and so does the overall coverage (the sum over the
+% phases);
+% \item the tied angle ($\omega_s=1-2p_s$): only the contrast
+% $\sum_s(1-2p_s)(C_s-\alpha)$ is bounded; the overall coverage is not;
+% \item the angle with a slow offset ($\omega_{s,1}=1$ at rate $\rho_1$,
+% $\omega_{s,2}=1-2p_s$): the overall sum and the contrast are bounded, hence
+% both phase sums,
+% $\sum_s(1-p_s)(C_s-\alpha)$ and $\sum_sp_s(C_s-\alpha)$, the overall one
+% with the larger constant $2B_1/(\eta\rho_1)$.
+% \end{enumerate}
+% \end{proposition}
+%
+% \begin{proof}
+% The states are not projected, so
+% $z_{j,\mathrm{end}}-z_{j,1}=\eta\rho_j\sum_s\omega_{s,j}(\alpha-C_s)$, and
+% $|z_j|\le B_j$ gives~\eqref{eq:phase-weighted}. (a) follows with
+% $\omega_{s,k}=P_s^k$ and summing over $k$; (b) is the case $J=1$; (c) by
+% writing the phase weights as combinations of the weights of the states:
+% $1-p_s=\frac12\bigl(1+(1-2p_s)\bigr)$, $p_s=\frac12\bigl(1-(1-2p_s)\bigr)$.
+% \end{proof}
+%
+% The guarantee holds for the weights used, whatever they are, as long as
+% they are fixed when a row is learned: the phase probabilities known at the
+% row's cutoff, or the updated (smoothed) probabilities known when its report
+% arrives. It becomes coverage within the true phases only insofar as the
+% weights approach the phase indicators. It is a guarantee of the
+% group-conditional kind~\cite{gibbs-cherian-candes,bastani2022}, with soft,
+% data-dependent groups. Bounded states are assumed, as for MultiQT itself; a
+% phase whose weights stay near zero is corrected slowly, so the bound can be
+% large for it.
 
 
 \paragraph{Bias and phase probabilities.}
 \label{sec:phase-predictors}
-The two methods of this section need probabilities that the feedback alone
-cannot provide in time. \texttt{phase\_angle} needs $p_t$, the probability
-that the reported outcome of round $t$ will fall below the base median
-$b_t^{.5}$: it multiplies the learned correction by $1-2p_t$
-in~\eqref{eq:phase-angle}. \texttt{phase\_hidden} needs
-$P_t^k$, the probabilities that the target week lies in the rise, the
-overshoot or the tail of a wave ($k\in\{\mathrm{rise},\mathrm{over},
-\mathrm{tail}\}$), which weight the three corrections
-of~\eqref{eq:three-phase}. The two questions differ. The bias probability is
-about the error of a particular base: the same epidemic week can have
-$p_t$ near 1 for one base and near 0 for another. The phase
-probabilities are about the epidemic itself and do not depend on the base,
-except through the hospital reports each base's history makes available
-(Section~\ref{sec:data-preparation}).
-
-Both are computed by script~05 (\path{R/05_phase_probabilities.R}) at every
-issuance cutoff of the base, for the 10 pooled states, from what is known
-at that cutoff; the functions are in \path{R/03_functions.R}, section
-``PHASE AND BIAS PROBABILITIES'' (prefix \texttt{pp\_}). The same
-specifications and fitting rules apply to both bases, but every model is
-fitted separately for each disease and base, with that base's history.
-Separate fits per disease are needed because the two diseases behave
-differently: flu returns at a similar time of year, so its history supports
-a calendar prior for the turns, while COVID's waves come at varying times,
-so its timing is better described by how long a rise or tail has lasted and
-by the current growth. The selected specifications (23 November 2026) are:
+Both methods need, at each cutoff, a probability from outside the feedback.
+\texttt{phase\_angle} needs the \emph{bias probability} $p_t$ that the report
+of round $t$ falls below the base median $b_t^{.5}$; it scales the correction
+by $1-2p_t$ in~\eqref{eq:phase-angle}. \texttt{phase\_gam} needs the
+\emph{phase probabilities} $P_t^k$ that the target week lies in the rise, the
+overshoot (weeks 1 to 4 after a peak) or the tail (week 5 on); they weight the
+corrections of~\eqref{eq:three-phase}. Script~05 (functions \texttt{pp\_*} in
+R/03) computes both for the 10 pooled states at every cutoff, only from what
+was known then, with one fit per disease and base
+(Table~\ref{tab:phase-specifications}). Both use the hospital reports (NHSN,
+before them HHS) in the versions known at the cutoff; the flu phase model
+also learns from the peaks of flu laboratory positivity (NREVSS), whose
+source Table~\ref{tab:phase-data} gives.
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{@{}lX@{}}
+\begin{tabularx}{\linewidth}{@{}lXX@{}}
 \toprule
-Role & Specification\\
+ & Bias probability $p_t$ & Phase probabilities $P_t^k$\\
 \midrule
-COVID bias $p_t$ & G0, label as of target-week end $+11$ days\\
-Flu bias $p_t$ & G0, label as of target-week end $+4$ days\\
-COVID phases $P_t^k$ & duration prior from European waves; observation
-model O2 (conditional-growth GAMs of hospital and NSSP growth); NSSP lead
-chosen per 13-week block among 0, 1 and 2 weeks\\
-Flu phases $P_t^k$ & duration-and-calendar hazard GAMs on hospital and
-NREVSS episodes; observation model O1 (phase-mean Gaussians of hospital
-and NSSP growth); NSSP lead 0\\
+COVID & G0, label at $+11$ days & phase GAM: two logistic GAMs of five
+inputs of the hospital reports, trained on their peak-to-peak episodes\\
+Flu & G0, label at $+4$ days & phase GAM, trained on the episodes of the
+hospital reports and of NREVSS\\
 \bottomrule
 \end{tabularx}
 \end{center}
 \refstepcounter{table}\label{tab:phase-specifications}
-\begin{center}\small Table \thetable: The bias and phase models used by
-\texttt{phase\_angle} and \texttt{phase\_hidden}.
+\begin{center}\small Table \thetable: The bias models (23 November 2026)
+and the phase GAM (3 December 2026), fitted separately for each disease and
+base.
 \end{center}
-
-\paragraph{Sources and what they are used for.}
-Every input is used as it was known at the cutoff of the row that uses it.
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{@{}p{3.3cm}p{3.8cm}X@{}}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X%
+>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{.15\linewidth}%
+>{\raggedright\arraybackslash}X@{}}
 \toprule
-Source & Used for & Availability at cutoff $t$\\
+ & Series & Source & Versions & Used for\\
 \midrule
-Prepared forecasts of the base (R/01: CMU submissions or
-\texttt{windowed\_seasonal}) & base medians, horizons, issuance cutoffs and
-target weeks & the forecast as issued\\
-NHSN report versions; for the longer history also the HHS versions before
-NHSN's first (19 November 2024) & hospital growth, bias labels, hospital
-episodes & versions dated $\le t$ (up to 30 October 2026); reviewed exclusions
-masked (Section~\ref{sec:data-preparation})\\
-NSSP versions (Delphi Epidata, state share of emergency-department visits
-with COVID or influenza) & phase observations (second channel) & issues
-with issue date $+6$ days $\le t$; issues from 14 April 2024 to 20 September
-2026 (weeks from October 2022)\\
-WHO/NREVSS clinical-laboratory files (Delphi's flu auxiliary data) & flu
-transition episodes only & a single snapshot (weeks October 2010 to 27 July
-2024; files extracted 13 November 2026); a week is used once it is 14 days
-old\\
-ECDC ERVISS hospital admissions (EU/EEA, all ages) & COVID rise and tail
-durations only & a single snapshot (weeks June 2022 to 8 November 2026,
-downloaded 17 November 2026; 15 countries); a country's series up to $t-182$
-days\\
+NREVSS & Share of positive flu tests (A and B) in clinical laboratories,
+weekly, per state (New York City added to New York)
+& CDC's \href{https://www.cdc.gov/nrevss/}{NREVSS} (the WHO/NREVSS files of
+\href{https://gis.cdc.gov/grasp/fluview/fluportaldashboard.html}{FluView}),
+from Delphi's \path{aux_data.zip} (shared by Delphi, not public);
+script~00, \path{external/delphi/aux_data/flusion_data/}
+& one snapshot (weeks October 2010 to July 2024); weeks that ended at least
+14 days before the cutoff
+& flu phase GAM: its peak-to-peak episodes, with those of the hospital
+reports\\
 \bottomrule
 \end{tabularx}
 \end{center}
-\refstepcounter{table}\label{tab:phase-sources}
-\begin{center}\small Table \thetable: Sources of the bias and phase
-probabilities (\texttt{sources} and \texttt{coverage} in
-\path{phase_probabilities.rds} record each file's checksum, size and
-modification date and the weeks it covers).
+\refstepcounter{table}\label{tab:phase-data}
+\begin{center}\small Table \thetable: The data from outside the hospital
+reports that script~05 uses, with a link to its source; the hospital
+reports are described in Section~\ref{sec:data-preparation}.
 \end{center}
 
-NREVSS and ERVISS have no archive of earlier versions: their snapshots are
-truncated by event date (the week a value refers to), which assumes that
-values of old weeks were not revised much later. The ERVISS country cohort
-(series with at least 100 weeks and a median of at least 5 admissions) is
-chosen on the whole snapshot, so the set of countries is not itself known
-at early cutoffs. The replay is therefore not a fully reconstructed
-real-time archive for these two sources; the hospital and NSSP inputs are.
-
-\paragraph{Reports as known at a cutoff.}
-For a disease and state, the versions of the report of target week $w$ are
-pairs (version date, value). The report \emph{known at date} $d$ is the
-latest version dated $\le d$. A reviewed exclusion masks one exact
-version: its value is missing and stays in the archive, so it is never
-replaced by an older version. The weeks of incomplete reporting, 4 May to
-2 November 2024 (inclusive), are left out of the phase series (not of the
-bias labels).
-
-The newest reports are revised upward on average. Their \emph{revision
-shift} at cutoff $t$ is, for ages $a=0,1,2$ weeks,
-\[
- \Delta_{t,a}=\operatorname{median}\bigl\{\log(1+y_w^{(t)})-
- \log(1+y_w^{(w+\ell_t+7a)})\bigr\},
-\]
-where $y_w^{(d)}$ is the report of week $w$ known at date $d$, $\ell_t$ is the
-report age (days from the newest target week to $t$) of the first pooled  
-state at $t$, and the median runs over the weeks $w$ of the 10 pooled
-states with $t-427<w\le t-63$ days (9 to 61 weeks old) after the
-incomplete-reporting interval, with both values present. With fewer than 8
-such pairs, $\Delta_{t,a}=0$. The shift is added to $\log(1+\cdot)$ of the
-newest three reports ($a=0$ the newest), as in the corrected labels
-(Section~\ref{sec:corrected-labels}). The bias inputs take $\ell_t$ from all
-known reports; the phase series from the complete weeks.
-
-\paragraph{The bias probability.}
+\paragraph{The bias probability (G0).}
 \label{sec:bias-probability-model}
-Let $\ell_d=11$ days for COVID and $\ell_d=4$ days for flu. For forecast row
-$s$, with target week ending $w_s$, the label is
+A row is a state $j$, a round $t$ and a horizon $h$. Its label $B_s$ says
+whether the report of its target week, as known $\ell$ days after the week
+ends, falls below the base median: $\ell=4$ for flu (the first report),
+$\ell=11$ for COVID (one revision later). At every cutoff $\iota_t$ a
+logistic GAM is fitted to the rows whose label is known by then (states and
+horizons pooled) and predicts the rows issued now:
 \[
- B_s=\ind\bigl\{y_s^{[\ell_d]}<b_s^{.5}\bigr\},\qquad
- y_s^{[\ell]}=\text{the report of week $w_s$ known at $w_s+\ell$ days},
+ \operatorname{logit}p_t^{\mathrm{raw}}=\beta_0+x_t^\top\beta+f_\zeta(\zeta_t)
+ +f_\Delta(\Delta_t)+a_{j(t)},\qquad
+ p_t=\min\{\max(p_t^{\mathrm{raw}},.02),.98\}.
 \]
-missing when there is no report by then or the latest one is masked
-(an equal report gives $B_s=0$). $w_s+4$ days is the Wednesday on which the
-first report of the week appears; $w_s+11$ days is one week later, after the
-first revision. The first report is revised more (its label differs from
-the latest report's in 7--10\% of the 1--3-week rows, against 3--4.5\% one
-week later) and is biased towards ``base too high''; in return the label
-arrives a week earlier and the model learns from more recent weeks. The
-choice per disease is empirical (development evidence below), a reporting
-and learning choice, not a biological time scale. The mature label (the
-latest report) is used only for evaluation.
+Table~\ref{tab:bias-inputs} defines the inputs, with $T_t$ the end date of
+the target week of row $t$ and $y^{[v]}(D)$ the latest report for target
+week $D$ dated on or before $v$ (hospital reports: NHSN, before them HHS).
+
+Each linear input is centred and scaled by its mean and standard deviation
+over the training rows (a column without variation there is dropped);
+$\beta$ has a ridge penalty and each spline a penalty that can remove it,
+all set by REML; $\beta_0$ is not penalized. The training rows are those
+issued before $\iota_t$ whose label is known ($T_s+\ell\le\iota_t$) and whose
+inputs are all present; there is one fit per disease and base, refitted at
+every cutoff. With fewer than 200 training rows, 20 in the smaller class,
+8 target weeks, 3 states, 12 values of $\zeta$ or 8 of $\Delta$, after a
+failed fit or with an input of the row missing,
+$p_t^{\mathrm{raw}}=(\sum_{s\in\mathcal B_t}B_s+1)/(|\mathcal B_t|+2)$, the smoothed
+frequency over the set $\mathcal B_t$ of all labels known at $\iota_t$.
+$\Delta_t$ has no age limit: during NHSN's reporting pause (26 September
+to 14 November 2025) it kept the growth of the last two reports before the
+pause, with $\upsilon_0,\upsilon_1$ falling to $0$ as they aged. On the CMU
+base only $h=-1$ was issued on 12 November 2025; $\Delta_t$ was not computed
+there and those rows took the frequency.
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{@{}p{1.8cm}p{2.3cm}X@{}}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{2.3cm}%
+>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.6cm}@{}}
 \toprule
-Symbol & Code name & Definition (row $s$, issuance cutoff $t_s$)\\
+Symbol & Input & Definition & Enters as\\
 \midrule
-$g_s$ & \texttt{g1} & newest weekly growth of $\log(1+\text{count})$ of the
-hospital reports known at $t_s$, the newest three shifted by
-$\Delta_{t_s,a}$; at least 4 known reports and the newest two exactly 7 days
-apart, else missing\\
-$\Delta b_s$ & \texttt{base\_growth} & $\log(1+b^{.5})$ of the horizon-3
-minus the horizon-0 base median of the same reference week (not divided by
-3)\\
-$h_s$ & \texttt{horizon} & forecast horizon in weeks\\
-$c_s$ & \texttt{year\_phase} & fraction of the target date's calendar year
-elapsed (days since 1 January over the days of that year, so leap years
-count 366)\\
-$H^{\mathrm{break}}_s$ & \texttt{hol\_break} & share of the target week's
-seven days in 22 December--3 January\\
-$H^{\mathrm{post}}_s$ & \texttt{hol\_post} & target week ends 1--21 days
-after 3 January\\
-$H^{\mathrm{thanks}}_s$ & \texttt{hol\_thanks} & target week ends 0--6 days
-after the fourth Thursday of November\\
-$j(s)$ & \texttt{state} & the row's state (10 levels)\\
+$B_s$ & label & $\ind\{y_s^{[T_s+\ell]}<b_s^{.5}\}$; missing without a
+report dated by $T_s+\ell$ or when that report is excluded by review
+& binomial response\\
+\addlinespace
+$x_t^{\mathrm{base}}$ & growth the base projects
+& $\log(1+b_{t,3}^{.5})-\log(1+b_{t,0}^{.5})$, with $b_{t,h}^{.5}$ the base
+median issued in round $t$ for horizon $h$; the same for all horizons of
+round $t$ & linear, in $x_t$\\
+\addlinespace
+$h$ & horizon & the target week ends $7h$ days after the reference Saturday
+of round $t$; $h\in\{-1,\dots,3\}$ (CMU base), $\{0,\dots,3\}$ (longer
+history) & linear, in $x_t$\\
+\addlinespace
+$\mathrm{br}_t$ & holiday break & share of the 7 days of the week ending
+$T_t$ that fall in 22 December to 3 January & linear, in $x_t$\\
+\addlinespace
+$\mathrm{post}_t$ & three weeks after the break
+& $\ind\{1\le T_t-\text{3 January}\le21\text{ days}\}$, 3 January of the
+year of $T_t$ & linear, in $x_t$\\
+\addlinespace
+$\mathrm{tg}_t$ & Thanksgiving week & $\ind\{0\le T_t-\mathrm{TG}\le6\text{
+days}\}$, $\mathrm{TG}$ the fourth Thursday of November of the year of $T_t$
+& linear, in $x_t$\\
+\addlinespace
+$\zeta_t$ & time of year
+& $(T_t-\text{1 January})/(\text{days in the year of }T_t)\in[0,1)$; carries
+the base's seasonal over- and underforecasting
+& $f_\zeta$: cyclic cubic spline on $[0,1]$, 6 basis functions\\
+\addlinespace
+$\Delta_t$ & report growth (momentum)
+& $\bigl[\log(1+y^{[\iota_t]}(D_{(1)}))+\upsilon_0\bigr]
+-\bigl[\log(1+y^{[\iota_t]}(D_{(2)}))+\upsilon_1\bigr]$, with
+$D_{(1)}>D_{(2)}$ the newest and second-newest target weeks of the state
+with a valid report known at $\iota_t$; missing with fewer than 4 known
+reports or $D_{(1)}-D_{(2)}\ne7$ days; the same for all horizons of round
+$t$ & $f_\Delta$: cubic regression spline, 4 basis functions\\
+\addlinespace
+$\upsilon_k$ & revision still to come
+& for the newest report ($k=0$) and the one a week older ($k=1$):
+$\operatorname{median}\bigl\{\log(1+y^{[\iota_t]}(D))
+-\log(1+y^{[D+\iota_t-D_{(1)}+7k]}(D))\bigr\}$ over the 10 pooled states and
+the target weeks $D$ with $\iota_t-427<D\le\iota_t-63$ days and $D$ after
+2 November 2024 (after the weeks of incomplete reporting), $D_{(1)}$ the
+newest week of California; $0$ with fewer than 8 values & inside
+$\Delta_t$\\
+\addlinespace
+$a_j$ & state & random intercept, normal with variance set by REML; $0$
+for a state without training rows & random effect\\
 \bottomrule
 \end{tabularx}
 \end{center}
-\refstepcounter{table}\label{tab:bias-covariates}
-\begin{center}\small Table \thetable: Covariates of the bias GAM, computed
-once at the row's issuance cutoff (hospital inputs at the cutoffs of the
-horizon-0 rows) and never recomputed from later reports.
+\refstepcounter{table}\label{tab:bias-inputs}
+\begin{center}\small Table \thetable: The inputs of the bias GAM (G0),
+the same for both diseases and bases (scripts 03 and 05).
 \end{center}
 
-With $x_s=(\Delta b_s,h_s,H^{\mathrm{break}}_s,H^{\mathrm{post}}_s,
-H^{\mathrm{thanks}}_s)$, centred and scaled by the mean and standard
-deviation of the training rows (a column with standard deviation at most
-$10^{-10}$ is dropped and recorded), the model (G0) is
-\begin{equation}
- \operatorname{logit}p_s=\beta_0+x_s^\top\beta+f_c(c_s)+f_g(g_s)+a_{j(s)},
- \qquad B_s\sim\operatorname{Bernoulli}(p_s),
- \label{eq:bias-gam}
-\end{equation}
-with $f_c$ a cyclic cubic regression spline on $[0,1]$ (6 knots, equal
-ends), $f_g$ a cubic regression spline (4 knots) and $a_j$ a state random
-intercept. The coefficients maximize the penalized log-likelihood
-\[
- \sum_{s\in\mathcal D_t}\bigl\{B_s\eta_s-\log(1+e^{\eta_s})\bigr\}
- -\tfrac12\Bigl(\lambda_\beta\norm{\beta}^2+\lambda_c\int(f_c'')^2
- +\lambda_g\int(f_g'')^2+\lambda_a\textstyle\sum_ja_j^2
- +\lambda_c^0\norm{f_c^0}^2+\lambda_g^0\norm{f_g^0}^2\Bigr),
-\]
-$\eta_s$ the right side of~\eqref{eq:bias-gam}, where the last two terms
-penalize the smooths' null spaces (\texttt{select = TRUE}), so that a
-smooth can be shrunk to zero, and the intercept $\beta_0$ is unpenalized;
-REML estimates every $\lambda$ (mgcv). The formula in the code is
-\texttt{B \textasciitilde{} Xlin + s(year\_phase, bs = "cc", k = 6) +
-s(g1, bs = "cr", k = 4) + s(state, bs = "re")}, with \texttt{Xlin} the
-standardized $x_s$ under one identity penalty.
-
-\begin{center}
-\small
-\begin{tabularx}{\linewidth}{@{}p{3cm}X@{}}
-\toprule
-Item & Rule\\
-\midrule
-Estimated & $\beta_0,\beta,f_c,f_g,a_j$ and the penalties, one fit per
-disease, base and cutoff\\
-Training rows $\mathcal D_t$ & rows of that disease issued before $t$
-(issuance cutoff $<t$) with label date $w_s+\ell_d\le t$, an observed label
-and complete covariates; the 10 states and every horizon of the base pooled
-(CMU $-1$ to 3, longer history 0 to 3)\\
-Predicted rows & the rows issued at $t$; a state without training rows gets
-$a_j=0$\\
-Eligibility & at least 200 rows, 20 of each label, 8 target weeks, 3
-states, 12 distinct year fractions and 8 distinct values of $g$; at most
-$0.2\,|\mathcal D_t|$ coefficients; an inner iteration that converged, an
-outer REML iteration with ``full convergence'' or ``step failed'' (the latter
-recorded as a warning), finite coefficients and predictions\\
-Fallback & ineligible or failed fit, or a predicted row with a missing
-covariate: $(\sum B+1)/(n+2)$ over all $n$ labels known at $t$ (rows with
-incomplete covariates included), $1/2$ before any label\\
-Output & raw $p_s$ and operational $p_t=\min(\max(p_s,.02),.98)$; per cutoff
-the eligibility, counts, dropped columns, smoothing parameters, effective
-degrees of freedom, warnings and the reason of every fallback\\
-\bottomrule
-\end{tabularx}
-\end{center}
-\refstepcounter{table}\label{tab:bias-fitting}
-\begin{center}\small Table \thetable: Fitting the bias GAM
-(\texttt{pp\_bias\_rows()}, \texttt{pp\_bias\_fit\_at()} in R/03).
-\end{center}
-
-The bias GAM predicts the error relative to a particular base: the
-calendar term carries the base's seasonal pattern of over- and
-underforecasting, $g$ the momentum of the reports, $\Delta b$ how much the
-base itself projects, the holidays the reporting dips. Curvature (the
-change of $g$) and the NSSP growth were tested as further smooths and left
-out (Section~\ref{sec:results-phase-outside}): curvature changed no design
-for the better, and the NSSP smooth, although informative about the COVID
-sign on the rows where NSSP exists, costs more than it adds while its short
-history (versions from April 2024) leaves fewer training rows.
-
-\paragraph{From the bias probability to the angle and slow offset.}
-The angle is a representation of the predicted probability:
-\[
- \cos\varphi_t=1-2p_t,\qquad
- q_t^\alpha=b_t^\alpha+\sigma_t
- \bigl(c_t^\alpha+(1-2p_t)u_t^\alpha\bigr)
-\]
-before the ordering projection. There is no separate gradient update of
-$\varphi_t$, unlike polar MultiQT. For example, $p_t=.8$ multiplies the
-learned $u_t^\alpha$ by $-.6$; $p_t=.5$ removes that contribution. The
-same probability controls all quantile levels, but $c^\alpha$ and
-$u^\alpha$ are learned separately at each level. When the report for row
-$s$ is learned at cutoff $t$, the states receive
-\[
- u^\alpha\leftarrow u^\alpha+
- \eta_t(1-2p_s)(\alpha-\cov_s^\alpha),\qquad
- c^\alpha\leftarrow c^\alpha+
- .1\eta_t(\alpha-\cov_s^\alpha).
-\]
-Here $p_s$ is the probability issued with row $s$ (never a later
-re-estimate), and $\cov_s^\alpha$ the coverage of the issued, projected
-forecast by the label being learned (the covered share for corrected
-labels). The scale in the studentized loss cancels as
-in~\eqref{eq:scale-cancellation}. The slow offset keeps a correction of one
-sign where $p_t$ is near $1/2$ and adds an unweighted coverage-error
-accumulator to the signed one; Proposition~\ref{prop:phase-weighted} is a
-statement about these accumulators, not a claim that $p_t$ is calibrated.
-
-\paragraph{Hidden phases: states and transitions.}
+\paragraph{The phase probabilities (phase GAM).}
 \label{sec:hidden-phase-model}
-\texttt{phase\_hidden} uses $P_t=(P_t^{\mathrm{rise}},P_t^{\mathrm{over}},
-P_t^{\mathrm{tail}})$ for the target week: rise through a peak, overshoot
-in weeks 1 to 4 after it, tail from week 5 until the next rise. These are
-timing categories, not statements that every rise week grows. A single
-falling week can belong to the overshoot or the tail; the weeks before it
-and the time since a likely peak separate them, which a hidden
-semi-Markov chain combines with noisy observations. Its internal state
-$Z_w$ in week $w$ is one of 84: rise of age $d=1,\dots,40$, overshoot
-week $1,\dots,4$, tail of age $d=1,\dots,40$. With exit hazards
-$h_{\mathrm{rise}}(d,w)$ and $h_{\mathrm{tail}}(d,w)$ of week $w$, one step
-from $w$ to $w+1$ is
-\begin{align*}
- \text{rise }d&\to\text{rise }\min(d+1,40)\ \text{w.p. }1-h_{\mathrm{rise}}(d,w),
- &\text{rise }d&\to\text{over }1\ \text{w.p. }h_{\mathrm{rise}}(d,w),\\
- \text{over }i&\to\text{over }i+1\ (i<4),&\text{over }4&\to\text{tail }1,\\
- \text{tail }d&\to\text{tail }\min(d+1,40)\ \text{w.p. }1-h_{\mathrm{tail}}(d,w),
- &\text{tail }d&\to\text{rise }1\ \text{w.p. }h_{\mathrm{tail}}(d,w),
-\end{align*}
-so an exit in week $w$ changes the phase in week $w+1$, a phase that lasts
-beyond 40 weeks stays at age 40 and can still exit, and the overshoot
-advances deterministically. The reported probabilities sum the internal
-states of each coarse phase.
-
-\emph{Hospital series.} At cutoff $t$, for each pooled state, the reports
-known at $t$ without masked versions and without the weeks of incomplete
-reporting, $x_w=\log(1+y_w)$ with the newest three shifted by the revision
-shift, split into segments of consecutive weeks. The growth
-$G^H_w=x_w-x_{w-7}$ and the lag growth $G^H_{w-7}$ exist only within a
-segment.
-
-\emph{Episodes.} Peaks are found within each segment by R/01's peak rule
-(\texttt{find\_peaks()}: local maxima of the 3-week centred mean within
-$\pm8$ weeks whose prominence is at least $.3$ of their height and $.1$ of the
-segment's maximum) and kept if at least 56 days old at $t$. Two adjacent
-kept peaks $a<b$ of one segment, with $b\le t-84$ days, define the midpoint
-$m=a+7\lfloor(b-a)/14\rfloor$; if $m\ge a+35$ days, the pair is an
-admitted, completed episode: overshoot weeks $a+7,\dots,a+28$; tail weeks
-$a+35,\dots,m$ (exit at $m$); rise weeks $m+7,\dots,b$ (exit at $b$). Pairs
-across a gap, with a younger second peak or too close are logged and not
-used; the unfinished cycle after the last peak never supplies labels or
-risk rows. Each episode week is a \emph{risk row} with its age $d$, the
-capped age $\min(d,40)$, the year fraction $c(w)$ of the week and the event
-indicator ($1$ only in the last week).
-
-\emph{Flu transitions.} For $k\in\{\mathrm{rise},\mathrm{tail}\}$,
+A row is a state $j$, a target week $D$ and a cut $E$, the week treated as
+the newest report. Its label $\Phi_D$ is the phase of $D$ in hindsight,
+from the peaks of the state's series as known at the cutoff $\iota_t$:
+\texttt{find\_peaks()} (Section~\ref{sec:evaluation-design},
+\eqref{eq:peak-smoothing}--\eqref{eq:peak-placement}) within each segment of
+consecutive weeks, with $M$ the segment's maximum, each peak at least 56 days
+old. Two adjacent peaks $a<b$ give the overshoot $a+7,\dots,a+28$, the tail
+$a+35,\dots,m$ and the rise $m+7,\dots,b$ (dates in days), with
+$m=a+7\lfloor(b-a)/14\rfloor$ the midpoint. At every cutoff two logistic GAMs
+are fitted to these rows (states pooled; for flu also the NREVSS episodes)
+and predict the weeks the trackers need now:
 \[
- \operatorname{logit}h_k(d,w)=\gamma_{0k}+f_{d,k}(\min(d,40))+f_{c,k}(c(w)),
+ \operatorname{logit}\Pr(\Phi_D=\mathrm{rise})
+ =\beta_0+f_{\mathrm{lev}}(\mathrm{lev})+f_{\mathrm{drop}}(\mathrm{drop})
+ +f_{\mathrm{since}}(\mathrm{since})+f_{\mathrm{ahead}}(\mathrm{ahead})
+ +f_\zeta(\zeta),
 \]
-a binomial GAM (\texttt{event \textasciitilde{} s(age\_cap, bs = "cr", k = 4)
-+ s(year\_phase, bs = "cc", k = 6)}, REML, \texttt{select = TRUE}, cyclic
-on $[0,1]$), fitted at every cutoff on the risk rows of the hospital
-episodes of the 10 states pooled with those of NREVSS: the laboratory test
-positivity (positives over specimens; New York City added to New York by
-counts; MMWR weeks ending on Saturday) of the pooled states, each week used
-once it is 14 days old, with the same episode rules at its own dates.
-NREVSS only enlarges the history of the turns (its episodes from 2010 on);
-the observations remain those of the hospital reports. The calendar smooth
-is a \emph{soft} seasonal prior: flu's historical timing makes a turn more
-likely at some times of the year without fixing a peak window. A hazard GAM
-needs 20 events, 20 non-events, 3 source series, a 730-day span, 4 capped
-ages, 12 year fractions, a full-rank design and a converged fit. A source
-series is one state's hospital series or one state's NREVSS series, so
-the two of one state count as two: they are not independent states. If the
-GAM is not eligible or fails but both outcomes occur, the hazard is the
-constant $(E+1)/(N+2)$ ($E$ exits, $N$ risk rows); otherwise the hazard is
-unavailable and the week's probabilities are $(\frac13,\frac13,\frac13)$.
-Hazards are clipped to $[10^{-6},1-10^{-6}]$.
-
-\emph{COVID transitions.} Hazards by duration alone (no calendar term),
-from the waves of the European countries (ERVISS): each country's series
-is truncated at $t-182$ days \emph{before} its peaks are found
-(\texttt{find\_peaks()} on the whole truncated series); between adjacent
-peaks $a<b$ with midpoint $m=\lfloor(a+b)/2\rfloor$ (days), the rise lasts
-$\mathrm{round}((b-m)/7)$ weeks and the tail $\mathrm{round}((m-a)/7)-4$.
-With $e_d$ the number of durations equal to $d$ (clipped to $[1,40]$),
-$r_d=\sum_{j\ge d}e_j$ and $J_d=\{\max(1,d-1),\dots,\min(40,d+1)\}$,
+and the same right-hand side, with its own $\beta_0$ and splines, for
+$\Pr(\Phi_D=\mathrm{over}\mid\Phi_D\ne\mathrm{rise})$, fitted on the rows
+after a peak. The three probabilities are
 \[
- h(d)=\begin{cases}
- .3,&\sum_{j\in J_d}r_j<3,\\
- \min\bigl(\max\bigl(\sum_{j\in J_d}e_j/\sum_{j\in J_d}r_j,\ .01\bigr),\ .6\bigr),
- &\text{otherwise},
- \end{cases}
+ P^{\mathrm{rise}}=\Pr(\mathrm{rise}),\qquad
+ P^{\mathrm{over}}=(1-P^{\mathrm{rise}})\Pr(\mathrm{over}\mid\neg\mathrm{rise}),\qquad
+ P^{\mathrm{tail}}=1-P^{\mathrm{rise}}-P^{\mathrm{over}}.
 \]
-separately for rises and tails. COVID's waves come at varying times of the
-year, so the prior describes how long rises and tails last rather than
-when they happen; the current growth (below) decides the rest. The
-European waves supply durations, not a signal of the current US wave.
+Table~\ref{tab:phase-inputs} defines the inputs, with $\check y(D)$ the
+series of state $j$ as known at $\iota_t$.
 
-\paragraph{Hidden phases: observations.}
-Two channels inform week $w$: the hospital growth $G^H_w$ and the NSSP
-growth $G^N_{w-L}=\log v_{w-L}-\log v_{w-L-7}$ of the visit share $v$ of
-week $w-L$ (lead $L$ weeks, consecutive weeks; versions with issue
-$+6$ days $\le t$). The phase label always refers to the hospital week $w$;
-NSSP's holiday covariates refer to its own week $w-L$. For channel
-$j\in\{H,N\}$ and coarse phase $k$, the mean of the channel's growth is
-\begin{align*}
- \text{O1 (flu, }L=0\text{):}\quad
- \mu_{j,k}(w)&=\mu_{j,k}+\delta_{j}^{\mathrm{break}}H^{\mathrm{break}}
- +\delta_{j}^{\mathrm{post}}H^{\mathrm{post}},\\
- \text{O2 (COVID):}\quad
- \mu_{j,k}(w)&=\mu_{j,k}+f_j(G^j_{\text{previous week}})
- +\delta_{j}^{\mathrm{break}}H^{\mathrm{break}}
- +\delta_{j}^{\mathrm{post}}H^{\mathrm{post}},
-\end{align*}
-O1 is fitted by least squares, O2 as a Gaussian GAM (REML,
-\texttt{select = TRUE}); in the code
-\begin{center}\small
-\texttt{growth \textasciitilde{} 0 + phase + hol\_break + hol\_post}\quad(O1),\\
-\texttt{growth \textasciitilde{} 0 + phase + s(lag\_growth, bs = "cr", k = 4) +
-hol\_break + hol\_post}\quad(O2):
-\end{center}
-the phase intercepts differ, the growth smooth and the holiday shifts are
-shared by the phases of a channel. O2 describes deceleration through the current growth relative to
-the previous one; no separate curvature likelihood is added, which would
-count the same observations twice. Given the phase,
-\[
- \begin{pmatrix}G^H_w\\G^N_{w-L}\end{pmatrix}\Big|\,Z_w\in k\ \sim\
- N\!\left(\begin{pmatrix}\mu_{H,k}(w)\\\mu_{N,k}(w)\end{pmatrix},
- \begin{pmatrix}\tau_{H,k}^2&\rho\tau_{H,k}\tau_{N,k}\\
- \rho\tau_{H,k}\tau_{N,k}&\tau_{N,k}^2\end{pmatrix}\right),
-\]
-with phase-specific residual standard deviations $\tau_{j,k}\ge.05$ and one
-correlation $\rho$: the correlation of the paired standardized residuals
-times $n/(n+50)$ ($n$ pairs), capped at $|\rho|\le.9$, and $0$ with fewer
-than 3 pairs. One observed channel contributes its marginal density, none
-contributes likelihood 1 (the transition alone). A channel model needs 20
-labelled weeks in each phase; an O2 smooth also 8 distinct lag growths. A
-week without a lag growth, or a channel whose GAM cannot be fitted, uses the
-channel's O1 mean; a channel without a model is unobserved; without a
-hospital model the week's probabilities are $(\frac13,\frac13,\frac13)$.
-The models are fitted at every cutoff on the labelled weeks of the admitted
-hospital episodes of the 10 states (pooled).
+Each spline has a penalty that can remove it, all set by fast REML
+(\texttt{mgcv::bam}); there is no state effect, so the GAMs see the shape of
+the curve only, through scale-free inputs. The training rows are every
+labelled week $D$ of an admitted pair with every
+$\mathrm{ahead}\in\{-12,\dots,6\}$ whose cut $E=D-7\,\mathrm{ahead}$ days lies
+in the segment of $D$, with at least 8 weeks of the segment up to $E$. A pair
+is admitted when both peaks lie in one segment, $b\le\iota_t-84$ days and
+$m\ge a+35$ days (at least one tail week). One fit per disease and base is
+refitted at every cutoff: COVID on 20\,000 to 38\,000 rows from 35 to
+61 pairs, flu on 94\,000 to 124\,000 rows from 8 to 29 pairs of the hospital
+reports and 99 to 108 of NREVSS. With fewer than 20 rows of either class in
+either GAM, or after a failed fit, every week gets $\frac13$; this never
+happened (166 cutoffs on the CMU base, 262 on the longer history).
 
-Hospital weeks are known up to 4 days before a Wednesday cutoff, NSSP weeks
-up to 11 days before; with lead $L$, NSSP therefore informs the hospital
-weeks after the newest report up to the newest NSSP week $+L$ (at most 6),
-through its marginal density. Beyond all observations the chain propagates
-with the transitions alone; no future NSSP value enters.
-
-\paragraph{COVID: choosing the lead.}
-The COVID chain is computed at every cutoff with $L=0$, 1 and 2. Blocks of 13
-weeks of cutoffs start at the first cutoff of the base. For each cutoff
-and lead, the \emph{predictive score} of the next hospital week $w'$ (the
-week after the newest report) is
-\[
- \log\sum_k\pi_k\,\phi\bigl(G^H_{w'};\,\mu_k,\sigma_k\bigr),
-\]
-with $\pi_k$ the phase probabilities of $w'$ given everything known at the
-cutoff (including NSSP evidence of $w'$ where the lead reaches it) and
-$\mu_k,\sigma_k$ the moments of the hospital growth given phase $k$ and,
-when observed, the NSSP growth of $w'$ (the conditional Gaussian); $G^H_{w'}$
-is the revision-shifted growth of $w'$ when it first becomes the newest
-report. A score counts for block $j$ only if that report arrived before the
-block starts. The lead of block $j$ maximizes the summed scores (ties: the
-smallest lead; lead 0 while a lead has no score) and is held for the whole
-block, for every probability of the grid, including the revised assignments
-of earlier weeks. The lead is thus chosen from data available in real
-time, not from the downstream results. Flu uses $L=0$ without selection.
-
-\paragraph{Filtering, smoothing and the probabilities used.}
-At a fixed cutoff $t$, each segment starts with probability $\frac13$ per
-coarse phase, spread uniformly over its internal states (a gap resets
-the chain). With $\pi_{w\mid t}$ the forward probabilities over the
-internal states, $T_w$ the transition matrix out of week $w$ and $L_w$ the
-week's likelihood,
-\begin{align*}
- \pi^-_{w+1\mid t}(z)&=\sum_{z'}\pi_{w\mid t}(z')T_w(z',z),\\
- \pi_{w+1\mid t}(z)&=\frac{\pi^-_{w+1\mid t}(z)L_{w+1}(z)}
- {\sum_{z'}\pi^-_{w+1\mid t}(z')L_{w+1}(z')}.
-\end{align*}
-A backward pass within each segment gives the smoothed probabilities of
-every observed week; after the last observed week the forward
-probabilities are propagated with the transitions alone. The output at
-cutoff $t$ holds, per state, the smoothed probabilities of the weeks up to
-80 weeks before $t$ and those of the 6 weeks after the newest hospital
-report. \texttt{phase\_hidden} issues row $t$ with $P_t^k$, the
-probability of its target week at its own cutoff, and learns the report of
-row $s$ at cutoff $t$ with $W_{s,t}^k$, the probability of row $s$'s target
-week at the learning cutoff:
-\[
- q_t^\alpha=\Pi_\K\Bigl(b_t^\alpha+\sigma_t\sum_kP_t^ku_t^{k,\alpha}\Bigr),
- \qquad
- u^{k,\alpha}\leftarrow u^{k,\alpha}+\eta_tW_{s,t}^k(\alpha-\cov_s^\alpha).
-\]
-The issued forecast never changes; a report can still teach the correction
-of the phase its week now seems to belong to, and the backward pass uses
-only observations available at the learning cutoff. The raw probabilities
-sum to one; the tracker's input (\texttt{phase\_inputs()} in R/03) floors each
-component at $.005$ (and gives $\frac13$ to a week missing from the grid)
-without renormalizing, so the operational weights can sum to slightly more
-than one.
+The GAMs predict, for each pooled state, its weeks of the last 80 weeks known
+at $\iota_t$ and the 6 weeks after its newest report, each from the cut
+$E=\min(D_{\max},D+84\text{ days})$, $D_{\max}$ the newest week of the
+segment of $D$: a past week is judged by at most 12 weeks after it, as in
+training. $P_t^k$ are the probabilities of $T_t$ at
+$\iota_t$; at issuance $T_t$ usually lies $h+1$ weeks after the newest report
+($\mathrm{ahead}=h+1$). $W_{s,t}^k$, the weights when row $s$ is learned at
+week $t$, are those of $T_s$ at $\iota_t$, usually after $T_s$ has been
+reported ($\mathrm{ahead}\le0$): they have seen more of the curve. A week more
+than 6 weeks ahead (during NHSN's reporting pause up to 7 on the CMU base and
+11 on the longer history), older than 80 weeks or with fewer than 8 weeks of
+history up to $E$ gets $\frac13$; each probability is then floored at $.005$
+without renormalizing (\texttt{phase\_inputs()}).
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{@{}p{2.8cm}X@{}}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}p{2.0cm}%
+>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.1cm}@{}}
 \toprule
-Item & Rule\\
+Symbol & Input & Definition & Enters as\\
 \midrule
-Estimated at each cutoff & flu: two hazard GAMs, O1 means, variances and
-$\rho$; COVID: duration hazards, O2 GAMs, variances and $\rho$ for each lead\\
-Rows & the labelled weeks and risk rows of completed, admitted episodes of
-the 10 states' hospital series known at the cutoff (pooled); for the flu
-hazards also the NREVSS episodes; for the COVID hazards the European waves\\
-Not used & weeks of incomplete reporting, masked versions, unfinished cycles,
-episodes across gaps; any value after the cutoff\\
-Fallbacks & constant or unavailable hazards; the O1 mean for a missing lag;
-marginal or no likelihood for missing channels; $(\frac13,\frac13,\frac13)$
-without a hospital model or transitions\\
-Output & per disease, state and cutoff the probabilities of the grid; the
-records of every fit (counts, eligibility, edf, smoothing parameters,
-warnings, $\rho$), the predictive scores and the lead of each block\\
+$\Phi_D$ & label & the phase of week $D$ in hindsight, from adjacent
+admitted peaks $a<b$ (above); none outside admitted pairs
+& responses: rise against the rest; overshoot against tail (after a peak)\\
+\addlinespace
+$\check y(D)$ & series as known
+& hospital reports: $y^{[\iota_t]}(D)$, the newest three weeks shifted:
+$\log(1+\check y(D))=\log(1+y^{[\iota_t]}(D))+\upsilon_k$ ($k=0,1,2$;
+$\upsilon_k$ as in Table~\ref{tab:bias-inputs}, also for $k=2$); without the
+weeks of incomplete reporting (4 May to 2 November 2024) and reports excluded
+by review, so in segments of consecutive weeks. NREVSS (flu): the share of
+positive tests, weeks that ended at least 14 days before $\iota_t$
+& peaks and inputs\\
+\addlinespace
+$E$ & cut & a week of the segment of $D$, treated as the newest report:
+$E=D-7\,\mathrm{ahead}$ days in training, $E=\min(D_{\max},D+84\text{ days})$
+in prediction & defines the inputs\\
+\addlinespace
+$\mathrm{lev}$ & level
+& $\check y(E)/\max\{\check y(D'):E-721\le D'\le E\}$, the share of the
+maximum of the 104 weeks up to $E$; $0$ if that maximum is $0$
+& $f_{\mathrm{lev}}$: cubic regression spline, 5 basis functions\\
+\addlinespace
+$\mathrm{drop}$ & drop from the recent peak
+& $1-\check y(E)/\check y(D^\ast)$, $D^\ast$ the earliest week of the largest
+$\check y$ in the 12 weeks up to $E$ ($E-77\le D^\ast\le E$); $0$ if
+$\check y(D^\ast)=0$
+& $f_{\mathrm{drop}}$: cubic regression spline, 5 basis functions\\
+\addlinespace
+$\mathrm{since}$ & weeks since the recent peak
+& $(D-D^\ast)/7$, capped at $\pm26$
+& $f_{\mathrm{since}}$: cubic regression spline, 8 basis functions\\
+\addlinespace
+$\mathrm{ahead}$ & weeks ahead of the cut
+& $(D-E)/7\in\{-12,\dots,6\}$; negative for a past week judged by later
+reports & $f_{\mathrm{ahead}}$: cubic regression spline, 5 basis
+functions\\
+\addlinespace
+$\zeta$ & time of year & as in Table~\ref{tab:bias-inputs}, of the week $D$
+& $f_\zeta$: cyclic cubic spline on $[0,1]$, 6 basis functions\\
 \bottomrule
 \end{tabularx}
 \end{center}
-\refstepcounter{table}\label{tab:phase-fitting}
-\begin{center}\small Table \thetable: Fitting the phase model
-(\texttt{pp\_hidden\_at()}, \texttt{pp\_select\_leads()} in R/03).
+\refstepcounter{table}\label{tab:phase-inputs}
+\begin{center}\small Table \thetable: The inputs of the phase GAM, the same
+for both diseases and bases (scripts 03 and 05); the maxima are taken within
+the segment of $E$.
 \end{center}
 
 \paragraph{What is assumed.}
-The phase definition (with its fixed four-week overshoot), the episode
-rules, the transition families and the Gaussian observations are modelling
-choices; the probabilities are estimates, not known phase memberships. A
-lower quantile loss of a tracker that uses them does not show that they
-classify the phases more accurately, and no fixed lead or peak window is
-claimed: the lead is chosen anew per block, and the flu calendar term is a
-smooth prior. Quantile coverage of a corrected forecast, accuracy of a phase
-prediction and calibration of a probability are different properties.
-Neither model adds a calibration guarantee:
-Proposition~\ref{prop:phase-weighted} concerns the coverage errors weighted by
-the weights actually used, whatever their quality, under its own
-assumptions. The specifications were selected on the evaluation periods
-(Section~\ref{sec:results-phase-outside}), so those comparisons are
-development evidence, not tests on new seasons.
+The four-week overshoot, the peak rule and the split between tail and rise at
+the midpoint between two peaks, not at the trough, are modelling choices.
+Training cuts the past series in its versions known at $\iota_t$, so the
+older cuts see revised reports while the newest cut sees early ones, shifted
+only by the typical revision $\upsilon_k$. One labelled week enters at up to
+19 cuts and the weeks of an episode are alike, so the rows are far from
+independent; the two GAMs use 20.4 to 22.9 of their at most 23 degrees of
+freedom. NREVSS is a single snapshot without report versions and measures test
+positivity, not admissions; pooling it assumes the same shapes in the
+scale-free inputs. A lower quantile loss of a tracker that uses the
+probabilities does not show that they classify the phases well, nor the
+reverse. The specifications were chosen after seeing the evaluation periods
+(Section~\ref{sec:results-phase-outside}): development evidence, not tests
+on new seasons.
 
 
 \subsection{Revised reports as labels: corrected labels}
 \label{sec:corrected-labels}
 The update \eqref{eq:standard-update} uses the outcome only through the
-coverage indicator. With delayed feedback
-(Section~\ref{sec:feedback-designs}) that indicator is computed from the
-report current when row $s$ is learned, which is revised later, while the
-forecasts are scored against the latest count, $Y_s$. The pathwise
-guarantee of Section~\ref{sec:notation} holds for the sequence the tracker
-learns from: at delay 0 the tracker is calibrated for first reports, not
-for $Y_s$. First reports are low (median $0.93$ of the latest count,
+coverage indicator, computed from the report current when row $s$ is
+learned (Section~\ref{sec:feedback-designs}), while the forecasts are
+scored against the latest count $Y_s$. The pathwise guarantee holds for
+the sequence the tracker learns from: at delay 0 for first reports, which
+are low (median $0.93$ of the latest count,
 Section~\ref{sec:results-feedback}), so the tracker learns to forecast too
-low. Delay 1 improves the labels at the cost of one week; the weekly
-re-run improves those of older rows but learns the newest from its first
-report. This subsection keeps the timing of delay 0 and corrects the label
-instead: the indicator of a young report is replaced by the probability
-that the count lies at or below the forecast, given the reports.
+low. Delay 1 costs a week; the re-run still learns the newest row from its
+first report. Corrected labels keep the timing of delay 0 and replace the
+indicator of a young report by the probability that the count lies at or
+below the forecast, given the reports.
 
 \paragraph{Reports as measurements of one count.} The reports of a target
-week are not independent draws around $Y_s$. They are nested (a later
-report adds late admissions to an earlier one) and almost always low: on
-the horizon-0 rows of the 10 states, $2$--$3\%$ of first reports lie above
-the latest count, and the median ratio of first report to latest count is
-$0.91$--$0.94$ up to peaks, after peaks and elsewhere, and $0.97$--$0.99$
-one week later. In the terms of the literature on data
-revisions~\cite{mankiw-shapiro}, the reports are neither \emph{noise}
-(count plus an independent error) nor \emph{news} (the best estimate so
-far, with unpredictable revisions): the revisions are predictable, the
-right truncation that epidemic nowcasting
-models~\cite{hoehle-nowcasting,nobbs}. A report of age $a$ (days since the
-row's first report), $y_s^{(a)}$, is thus a measurement of $Y_s$ whose
-error depends on $a$ and can be learned from rows whose reports have
-matured.
+week are nested (a later report adds late admissions) and almost always
+low: on the horizon-0 rows of the 10 states, $2$--$3\%$ of first reports
+lie above the latest count, and the median ratio of first report to latest
+count is $0.91$--$0.94$ (up to peaks, after peaks and elsewhere), $0.97$--$0.99$
+one week later. They are neither \emph{noise} nor \emph{news} in the sense
+of~\cite{mankiw-shapiro}: the revisions are predictable, the right
+truncation of epidemic nowcasting~\cite{hoehle-nowcasting,nobbs}. A report
+of age $a$ (days since the row's first report), $y_s^{(a)}$, is a
+measurement of $Y_s$ whose error depends on $a$ and can be learned from
+rows whose reports have matured.
 
 \paragraph{Corrected labels.} Let $\mathcal I_s$ be everything published
 by the cutoff at which row $s$ is learned; $q_s$ was issued earlier and is
@@ -1430,157 +1115,119 @@ $\hat p_s(z)\approx P(Y_s\le z\mid\mathcal I_s)$ at the issued forecast:
 We estimate $\hat p_s$ from past revisions: for the last $K$ rows $j$
 whose first report is at least $M$ weeks old at the cutoff $\iota$, with
 $y_j^{(a)}$ their report at the age of $y_s^{(a)}$ and $y_j^{[\iota]}$
-their current report,
+their current report, the plausible counts $\tilde y_{s,j}$ of row $s$ and
+$\hat p_s$ are
 \begin{equation}
- d_j=\log\frac{1+y_j^{[\iota]}}{1+y_j^{(a)}},\qquad
- \tilde y_{s,j}=\max\bigl\{(1+y_s^{(a)})\,e^{d_j}-1,\,0\bigr\},\qquad
- \hat p_s(z)=\frac1K\sum_j\ind\{\tilde y_{s,j}\le z\},
+ \frac{1+\tilde y_{s,j}}{1+y_s^{(a)}}=\frac{1+y_j^{[\iota]}}{1+y_j^{(a)}},\qquad
+ \hat p_s(z)=\operatorname{mean}_j\,\ind\{\tilde y_{s,j}\le z\},
  \label{eq:corrected-label}
 \end{equation}
-with $K=52$ and $M=2$. The rows $j$ are the location's own once it has
-$13$ of them, before that those of the 10 pooled states (same disease and
-horizon, the last $K$ of each, and $\hat p_s$ averages over all of them);
-a report at least $M$ weeks old, or one with fewer than $8$ such rows
-behind it, keeps its indicator. The plausible
-counts $\tilde y_{s,j}$ are samples of the unknown count, drawn from the
-current report and the past revisions rather than from the successive
-reports themselves. Equation~\eqref{eq:corrected-label} is a sample
-version of the nowcast of Lawless~\cite{lawless} (recapped
-in~\cite{hoehle-nowcasting}, Section~3.1),
-$\hat N(t,\infty)=N(t,T)/\hat F(T-t)$: the count reported so far divided
-by the estimated share of the count reported at its age. Here $e^{d_j}$ is
-that inverse share from one past row, and \eqref{eq:corrected-label} keeps
-the ratios as samples instead of pooling the rows into one $\hat F$ with a
-normal approximation. As ratios of revised totals rather than shares of a
-reporting triangle, they also allow downward revisions, and a zero report
-can still get positive plausible counts, where Lawless's nowcast puts all
-its mass at zero. Three properties make \eqref{eq:corrected-update} an ordinary
-MultiQT step in disguise: it is the average of $K$ standard steps, one per
-plausible count, each with rate $\eta/K$; $\hat p_s$ is nondecreasing in
-$z$, so the levels stay ordered; and $\hat p_s$ is $1$ above every
-plausible count and $0$ below, so the state is pushed back as with bounded
-outcomes. Since first reports are lower bounds, a first report above
-$q_s^\alpha$ gives $\hat p_s(q_s^\alpha)=0$ in practice: the miss is known
-at once, as for a right-censored observation in censored quantile
-regression~\cite{portnoy}, and only ``covered'' is uncertain. A nowcasting
-model~\cite{hoehle-nowcasting,nobbs} could replace
-\eqref{eq:corrected-label}.
+with $\tilde y_{s,j}=0$ where it is negative: from age $a$ on, row $s$'s
+report grows by the factor by which row $j$'s grew (the $1$ allows zero
+reports), and $\hat p_s$ is the empirical distribution function of these
+plausible counts, a sample version of the nowcast of
+Lawless~\cite{lawless} (\cite{hoehle-nowcasting}, Section~3.1). Here $K=52$
+and $M=2$; the rows $j$ are the location's own once it has $13$, before that
+those of the 10 pooled states; a report at least $M$ weeks old, or with
+fewer than $8$ rows $j$, keeps its indicator. As $\hat p_s$ is nondecreasing
+in $z$, the levels stay ordered; a first report above $q_s^\alpha$ gives
+$\hat p_s(q_s^\alpha)=0$: the miss is known at once, as for a right-censored
+observation~\cite{portnoy}.
 
-\paragraph{Later reports.} The weekly re-run brings in the reports that
-arrive later: in \eqref{eq:rerun-standard-update}, rows whose current
-report is younger than $M$ weeks take $\hat p_s$ from that report instead
-of the indicator.
+% Commented out on 2 December 2026 (user request): not yet checked by the user.
+% \begin{proposition}[Coverage with corrected labels]
+% \label{prop:corrected-labels}
+% Fix a level $\alpha$ and number the learned rows $s=1,\dots,n$ in the
+% order they are learned. Row $s$ is learned once, with a label
+% $\ell_s\in[0,1]$ (a corrected label $\hat p_s(q_s^\alpha)$ or an
+% indicator), and $C_s=\ind\{Y_s\le q_s^\alpha\}$ is its coverage of the
+% count it is scored against. If the hidden state stays bounded,
+% $|\tilde\theta_t^\alpha|\le B$, then
+% \begin{equation}
+%  \frac1n\sum_{s=1}^n(C_s-\alpha)
+%  =\underbrace{\frac1n\sum_{s=1}^n(\ell_s-\alpha)}_{\text{tracker term}}
+%  +\underbrace{\frac1n\sum_{s=1}^n(C_s-\ell_s)}_{\text{label error }\bar e_n},
+%  \label{eq:corrected-decomposition}
+% \end{equation}
+% and:
+% \begin{enumerate}[label=(\alph*),leftmargin=*,itemsep=2pt]
+% \item the tracker term is at most $2B/(\eta n)$ in absolute value, for
+% every sequence of labels and counts;
+% \item if the labels are calibrated, $E[C_s\mid\mathcal I_s]=\ell_s$, then
+% $E[\bar e_n]=0$; if moreover $Y_s$ is known by the time row $s+L$ is
+% learned ($C_s$ is $\mathcal I_{s+L}$-measurable), then
+% $\operatorname{Var}(\bar e_n)\le(2L+1)/(4n)$, so the coverage of the
+% latest counts approaches $\alpha$ up to a label error of order
+% $\sqrt{L/n}$;
+% \item with the indicator of the first report,
+% $\ell_s=\ind\{y_s^{(0)}\le q_s^\alpha\}$,
+% \[
+%  \bar e_n=\frac1n\#\{s:Y_s\le q_s^\alpha<y_s^{(0)}\}
+%  -\frac1n\#\{s:y_s^{(0)}\le q_s^\alpha<Y_s\},
+% \]
+% so with low first reports the coverage of the latest counts falls short
+% of $\alpha$ by the share of rows whose quantile lies between the first
+% report and the count.
+% \end{enumerate}
+% \end{proposition}
+%
+% \begin{proof}
+% The hidden state is not projected, so learning row $s$ moves it by
+% $-\eta(\ell_s-\alpha)$, and
+% $\tilde\theta_{\mathrm{end}}^\alpha-\tilde\theta_1^\alpha
+% =-\eta\sum_s(\ell_s-\alpha)$; with $|\tilde\theta^\alpha|\le B$ this
+% gives (a). For (b), $\ell_s$ is $\mathcal I_s$-measurable, so
+% $E[C_s-\ell_s]=E\bigl[E[C_s\mid\mathcal I_s]-\ell_s\bigr]=0$. Let
+% $\xi_s=C_s-\ell_s$; then $E[\xi_s\mid\mathcal I_s]=0$ and
+% $\operatorname{Var}(\xi_s)=E[\ell_s(1-\ell_s)]\le1/4$. For $s'>s+L$,
+% $\xi_s$ is $\mathcal I_{s'}$-measurable, so
+% $E[\xi_s\xi_{s'}]=E\bigl[\xi_s\,E[\xi_{s'}\mid\mathcal I_{s'}]\bigr]=0$.
+% At most $n(2L+1)$ ordered pairs have $|s-s'|\le L$, each with
+% $|E[\xi_s\xi_{s'}]|\le1/4$ by Cauchy--Schwarz, so
+% $\operatorname{Var}(\sum_s\xi_s)\le n(2L+1)/4$. In (c), $C_s-\ell_s$ is
+% $1$ when $Y_s\le q_s^\alpha<y_s^{(0)}$, $-1$ when
+% $y_s^{(0)}\le q_s^\alpha<Y_s$ and $0$ otherwise.
+% \end{proof}
+%
+% \begin{remark}
+% The bound $B$ is where the counts enter. For one level without projection
+% (the quantile tracker of~\cite{pid}), if every plausible count lies within
+% $R$ of the base, an offset above $R$ takes only downward steps, except for
+% rows issued before it got there, so the state stays within $R$ plus the
+% steps of the rows still pending. For MultiQT, Theorem~1
+% of~\cite{multiqt} bounds the hidden state for outcomes within $R$ of the
+% base; a corrected step is an average of such steps, and we expect their
+% argument to carry over, but we have not re-derived its constants. Part
+% (a) is pathwise, like Section~\ref{sec:notation}. Part (b) is the only
+% probabilistic statement, and it concerns the revision model, not the
+% counts: a miscalibrated $\hat p$ shifts the long-run coverage by its
+% average calibration error
+% $\frac1n\sum_s(E[C_s\mid\mathcal I_s]-\ell_s)$, which can be checked on
+% past rows (below).
+% \end{remark}
 
-\begin{proposition}[Coverage with corrected labels]
-\label{prop:corrected-labels}
-Fix a level $\alpha$ and number the learned rows $s=1,\dots,n$ in the
-order they are learned. Row $s$ is learned once, with a label
-$\ell_s\in[0,1]$ (a corrected label $\hat p_s(q_s^\alpha)$ or an
-indicator), and $C_s=\ind\{Y_s\le q_s^\alpha\}$ is its coverage of the
-count it is scored against. If the hidden state stays bounded,
-$|\tilde\theta_t^\alpha|\le B$, then
-\begin{equation}
- \frac1n\sum_{s=1}^n(C_s-\alpha)
- =\underbrace{\frac1n\sum_{s=1}^n(\ell_s-\alpha)}_{\text{tracker term}}
- +\underbrace{\frac1n\sum_{s=1}^n(C_s-\ell_s)}_{\text{label error }\bar e_n},
- \label{eq:corrected-decomposition}
-\end{equation}
-and:
-\begin{enumerate}[label=(\alph*),leftmargin=*,itemsep=2pt]
-\item the tracker term is at most $2B/(\eta n)$ in absolute value, for
-every sequence of labels and counts;
-\item if the labels are calibrated, $E[C_s\mid\mathcal I_s]=\ell_s$, then
-$E[\bar e_n]=0$; if moreover $Y_s$ is known by the time row $s+L$ is
-learned ($C_s$ is $\mathcal I_{s+L}$-measurable), then
-$\operatorname{Var}(\bar e_n)\le(2L+1)/(4n)$, so the coverage of the
-latest counts approaches $\alpha$ up to a label error of order
-$\sqrt{L/n}$;
-\item with the indicator of the first report,
-$\ell_s=\ind\{y_s^{(0)}\le q_s^\alpha\}$,
-\[
- \bar e_n=\frac1n\#\{s:Y_s\le q_s^\alpha<y_s^{(0)}\}
- -\frac1n\#\{s:y_s^{(0)}\le q_s^\alpha<Y_s\},
-\]
-so with low first reports the coverage of the latest counts falls short
-of $\alpha$ by the share of rows whose quantile lies between the first
-report and the count.
-\end{enumerate}
-\end{proposition}
-
-\begin{proof}
-The hidden state is not projected, so learning row $s$ moves it by
-$-\eta(\ell_s-\alpha)$, and
-$\tilde\theta_{\mathrm{end}}^\alpha-\tilde\theta_1^\alpha
-=-\eta\sum_s(\ell_s-\alpha)$; with $|\tilde\theta^\alpha|\le B$ this
-gives (a). For (b), $\ell_s$ is $\mathcal I_s$-measurable, so
-$E[C_s-\ell_s]=E\bigl[E[C_s\mid\mathcal I_s]-\ell_s\bigr]=0$. Let
-$\xi_s=C_s-\ell_s$; then $E[\xi_s\mid\mathcal I_s]=0$ and
-$\operatorname{Var}(\xi_s)=E[\ell_s(1-\ell_s)]\le1/4$. For $s'>s+L$,
-$\xi_s$ is $\mathcal I_{s'}$-measurable, so
-$E[\xi_s\xi_{s'}]=E\bigl[\xi_s\,E[\xi_{s'}\mid\mathcal I_{s'}]\bigr]=0$.
-At most $n(2L+1)$ ordered pairs have $|s-s'|\le L$, each with
-$|E[\xi_s\xi_{s'}]|\le1/4$ by Cauchy--Schwarz, so
-$\operatorname{Var}(\sum_s\xi_s)\le n(2L+1)/4$. In (c), $C_s-\ell_s$ is
-$1$ when $Y_s\le q_s^\alpha<y_s^{(0)}$, $-1$ when
-$y_s^{(0)}\le q_s^\alpha<Y_s$ and $0$ otherwise.
-\end{proof}
-
-\begin{remark}
-The bound $B$ is where the counts enter. For one level without projection
-(the quantile tracker of~\cite{pid}), if every plausible count lies within
-$R$ of the base, an offset above $R$ takes only downward steps, except for
-rows issued before it got there, so the state stays within $R$ plus the
-steps of the rows still pending. For MultiQT, Theorem~1
-of~\cite{multiqt} bounds the hidden state for outcomes within $R$ of the
-base; a corrected step is an average of such steps, and we expect their
-argument to carry over, but we have not re-derived its constants. Part
-(a) is pathwise, like Section~\ref{sec:notation}. Part (b) is the only
-probabilistic statement, and it concerns the revision model, not the
-counts: a miscalibrated $\hat p$ shifts the long-run coverage by its
-average calibration error
-$\frac1n\sum_s(E[C_s\mid\mathcal I_s]-\ell_s)$, which can be checked on
-past rows (below).
-\end{remark}
-
-\paragraph{Where the pieces come from.}
-\begin{itemize}[leftmargin=*,itemsep=2pt]
-\item \textbf{Unbiased steps.} The decomposition
-\eqref{eq:corrected-decomposition} into a pathwise tracker term and a
-martingale-difference label error is the standard analysis of stochastic
-approximation with noisy, unbiased steps~\cite{robbins-monro,kushner-yin}.
-Condition (b) asks that the corrected step be an unbiased estimate, given
-$\mathcal I_s$, of the step with $Y_s$; replacing the indicator by its
-conditional expectation also lowers the variance of the step
-(Rao--Blackwell).
-\item \textbf{Delayed feedback.} In online learning the regret grows with
-the delay~\cite{joulani}; optimistic hints for the rounds whose feedback
-is outstanding recover part of it~\cite{flaspohler}, there for subseasonal
-climate forecasts; the corrected label is such a hint, the expected step of
-a row whose final count is outstanding.
-\item \textbf{Corrupted feedback.} Online conformal prediction whose
-coverage indicators are flipped by an unknown process keeps a long-run
-guarantee by compensating the expected flips~\cite{corrupted-feedback}. A
-low first report flips ``missed'' to ``covered'' whenever the quantile
-lies between report and count, as in (c).
-\item \textbf{Labels that arrive late.} In online advertising a
-conversion can follow a click by weeks; the label is modelled jointly with
-its delay rather than taken at face value~\cite{chapelle}.
-\item \textbf{Lower bounds and nowcasts.} Censored quantile regression
-uses lower bounds as observations~\cite{portnoy}; nowcasting models give
-the distribution of the count from incomplete
-reports~\cite{lawless,hoehle-nowcasting,nobbs}.
-\item \textbf{Delphi.} Delphi's calibration notebooks compare learning
-from finalized values, from the value at the reveal round (stateful) and
-the weekly re-run (E00), extra delays of 0 to 3 weeks at each rate (E09),
-and the gap between the learned and the final value (E21); production
-re-runs with one extra week. None corrects the learned value; Delphi's
-NHSN nowcasts (an evaluation of the \texttt{baselinenowcast} package) and
-revision-aware forecasters are separate from the
-tracker~\cite{delphi-calibration}.
-\end{itemize}
-We have not found the combination, a nowcast of the count as the
-tracker's label with coverage of the latest counts, in this literature or
-in Delphi's code; each piece is standard.
+\paragraph{Where the pieces come from.} Each piece is standard: a step on
+an estimated probability of coverage instead of the coverage indicator is
+stochastic approximation with noisy steps~\cite{robbins-monro,kushner-yin};
+% Before 2 December 2026 (refers to the commented-out proposition):
+% the decomposition~\eqref{eq:corrected-decomposition} into a pathwise term and a
+% martingale-difference error is stochastic approximation with unbiased
+% noisy steps~\cite{robbins-monro,kushner-yin} (the conditional expectation
+% also lowers the variance of the step);
+in online learning with delayed
+feedback, hints for outstanding rounds recover part of the regret the
+delay costs~\cite{joulani,flaspohler}; online conformal prediction with
+flipped coverage indicators compensates the expected
+flips~\cite{corrupted-feedback}, as a low first report flips ``missed'' to
+``covered''; delayed labels are modelled jointly with their
+delay in online advertising~\cite{chapelle}. Delphi's calibration
+notebooks compare finalized values, the value at the reveal round and the
+weekly re-run (E00), extra delays of 0 to 3 weeks (E09) and the gap
+between learned and final value (E21); none corrects the learned value,
+and their NHSN nowcasts are separate from the
+tracker~\cite{delphi-calibration}. We have not found the combination, a
+nowcast of the count as the tracker's label, in this literature or in
+Delphi's code.
 
 \paragraph{In the workflow.} The three designs have corrected versions,
 ``delay 0, corrected'', ``delay 1, corrected'' and ``re-run, corrected''
@@ -1605,30 +1252,22 @@ Section~\ref{sec:results-corrected-labels}.
 
 \subsection{Questions and ideas}
 \label{sec:open-issues}
-Which property of the base forecast should another score recalibrate?
-Increasing, invertible scores preserve the quantile coverage event;
-changing the target to PIT or highest-density-region calibration would
-require a separate formulation.
+\paragraph{Open question: the weeks after the peak.} \texttt{phase\_angle}
+and \texttt{phase\_hidden} beat the base in every design on the longer
+history, but on the CMU base they gain almost only up to the peaks and
+lose after them, where the true three phases gain
+(Section~\ref{sec:results-phase-outside}): the probabilities recognize the
+turn too late. What is missing is a signal that leads the hospital counts
+by more than NSSP does; wastewater (COVID) is unused for lack of versioned
+data. Both specifications were chosen on the evaluation periods and still
+need new seasons.
 
-\paragraph{Open question: the weeks after the peak.} With the bias and
-phase probabilities of Section~\ref{sec:phase-predictors} (hospital reports
-and NSSP visits; for flu the turns of earlier seasons in NREVSS, for COVID
-the waves of other countries), \texttt{phase\_angle} and \texttt{phase\_hidden}
-beat the base in every design on the longer history, but on the CMU base
-almost only up to the peaks; after the peaks they still lose there, while
-the true three phases gain (Section~\ref{sec:results-phase-outside}). The
-probabilities recognize the turn too late for the four-week flu overshoot.
-What is missing is a signal that leads the hospital counts by more than
-NSSP does; wastewater (COVID) is still unused, for lack of versioned data.
-
-\paragraph{Idea: scores with a seasonal centre.} No positive scale can
-remove the drift of the scores, since the $\alpha$-quantile of the residual
-changes sign at the peak (Sections~\ref{sec:sign-flip}
-and~\ref{sec:score-stationarity}). A further step beyond the phase
-trackers would be a centre learned across seasons: an expected bias
-$\mu^\alpha(w)$ for each week $w$ relative to the peak, learned on earlier
-waves and applied with the probability of each phase. One or two winters
-are little to learn such a profile from.
+\paragraph{Idea: scores with a seasonal centre.} No positive scale removes
+the change of sign of the scores' $\alpha$-quantile at the peak
+(Sections~\ref{sec:sign-flip} and~\ref{sec:score-stationarity}). A centre
+learned across seasons, an expected bias $\mu^\alpha(w)$ for each week $w$
+relative to the peak applied with the phase probabilities, would; one or
+two winters are little to learn it from.
 
 \clearpage
 
@@ -1661,56 +1300,36 @@ and not excluded by review.
 through 30 October 2026.
 
 \paragraph{Hub forecasts: the active design.}
-The active design uses submitted CMU--TimeSeries
-forecasts for both diseases from reference date 23 November 2024.
-The stored quantiles are used subject to the cleaning and filling below. Feedback uses the report
-available at the relevant cutoff, while evaluation uses latest counts.
-
-CMU--TimeSeries is an ensemble of Delphi models. Autoregressive quantile
-models use recent hospital admissions, sometimes with emergency-department
-data; linear-trend models extrapolate recent changes, and climatological
-models use patterns from earlier years. The ensemble takes a weighted
-average of the component forecasts at each quantile level. Components
-and weights can vary by date, location and horizon, and the components differ
-between the diseases (Section~\ref{sec:results-flu-covid}). We use these archived
-ensemble quantiles as $b_t^\alpha$ and apply our recalibration to them.
-See the \href{https://github.com/cdcepi/FluSight-forecast-hub/blob/main/model-metadata/CMU-TimeSeries.yml}{CMU model description}
-and the pinned \href{https://github.com/cmu-delphi/delphi-hub-forecasting/blob/9abebcfbcd4330aae5314fae51c5e8e5524675b5/R/ensemble_weights.R}{ensemble code}.
-
-Target dates determine the split: the first season through 31 May 2025,
-learned from but not scored (it was the tuning period until 13 November;
-the setting keeps the name \texttt{tuning\_through}), then evaluation from
-June 2025 through September 2026. Overall scores
-use all available evaluation weeks; before/after-peak scores restrict
-these to the corresponding peak windows. Flu has long summer gaps in
-submitted forecasts, rather than an explicit winter-only evaluation rule.
-The flu winter 2024/25 peak belongs to the first season. Plotted target weeks after
-September 2026 are outside the evaluation period and are not scored.
+The active design uses the submitted CMU--TimeSeries forecasts of both
+diseases from reference date 23 November 2024, after the cleaning and
+filling below: the quantiles of an ensemble of Delphi models (weighted per
+level; components and weights vary by date, location, horizon and disease,
+Section~\ref{sec:results-flu-covid};
+\href{https://github.com/cdcepi/FluSight-forecast-hub/blob/main/model-metadata/CMU-TimeSeries.yml}{model description},
+pinned \href{https://github.com/cmu-delphi/delphi-hub-forecasting/blob/9abebcfbcd4330aae5314fae51c5e8e5524675b5/R/ensemble_weights.R}{ensemble code}).
+Target dates determine the split: the first season through 31 May 2025 is
+learned from but not scored (setting \texttt{tuning\_through}, the name of
+the tuning period until 13 November), the evaluation runs from June 2025
+through September 2026, and later plotted weeks are not scored. The flu
+winter 2024/25 peak belongs to the first season; flu has long summer gaps
+in the submissions.
 
 \paragraph{Own \texttt{windowed\_\allowbreak seasonal} forecasts: the longer-history alternative.}
-The longer-history setup starts on reference date 14 October 2023;
-the trackers learn from the 2023/24 season on (no tuning since 13
-November), and the evaluation runs after the reporting gap below, from
-November 2024 through 30 September 2026 (results in
-Section~\ref{sec:results-longer-history}).
-Script 00 generates both COVID and flu forecasts with unchanged, pinned
-Delphi code and packages and historical HHS reports for the earlier period.
-
-\texttt{windowed\_seasonal} is one autoregressive model, refitted at each
-reference date for each horizon. It fits quantile regression (solver
-\texttt{fn}, as in Delphi's production) to pooled training rows, using
-the latest available weekly admission count and its one-week lag. Counts undergo a fourth-root transform, centering and scaling
-within each location and source; predictions are transformed back to
-nonnegative counts and their quantiles sorted. For flu, the training window
-selects weeks near the corresponding time of year across available years.
-The COVID configuration uses no seasonal restriction despite the model
-name. These forecasts then serve as the base for our recalibration.
-Script 00 generates horizons $0,\ldots,3$ only. At $h=-1$ the target week
-is usually already reported, so the outcome equals the latest-count
-predictor: the fit is exact and all quantiles coincide (zero width).
-Delphi's submissions also take $h=-1$ from other models. Without it,
-the nowcast and revision indicators of
-\path{multiqt_base_forecast_paths.pdf} are unavailable.
+The longer-history setup starts on reference date 14 October 2023; the
+trackers learn from the 2023/24 season on, and the evaluation runs after
+the reporting gap below, from November 2024 through 30 September 2026
+(Section~\ref{sec:results-longer-history}). Script 00 generates the
+forecasts of both diseases with unchanged, pinned Delphi code and packages.
+\texttt{windowed\_seasonal} is one autoregressive quantile regression
+(solver \texttt{fn}, as in Delphi's production), refitted at each
+reference date and horizon on pooled rows of the latest weekly count and
+its one-week lag, on fourth-root counts centred and scaled within each
+location and source; for flu the training window selects weeks near the
+same time of year in earlier years, for COVID there is no seasonal window.
+It has horizons $0,\ldots,3$ only: at $h=-1$ the target week is usually
+already reported, so the fit is exact and all quantiles coincide (Delphi's
+submissions take $h=-1$ from other models), and the nowcast and revision
+indicators of \path{multiqt_base_forecast_paths.pdf} are unavailable.
 See the pinned \href{https://github.com/cmu-delphi/delphi-hub-forecasting/blob/9abebcfbcd4330aae5314fae51c5e8e5524675b5/R/forecasters/forecaster_scaled_pop_seasonal.R}{model implementation}
 and \href{https://github.com/cmu-delphi/delphi-hub-forecasting/blob/9abebcfbcd4330aae5314fae51c5e8e5524675b5/scripts/calibration/calibration_harness.R}{COVID/flu settings}.
 
@@ -1723,24 +1342,19 @@ extracts them to \path{external/delphi/aux_data/flusion_data/} and supplies
 them to the Delphi functions before forecast generation.
 
 \subparagraph{How earlier reports are reconstructed.}
-Our NHSN archive contains historical counts, but report versions start
-on 19 November 2024. Script 00 reconstructs earlier weekly HHS
-versions with the pinned Delphi aggregation script. For a Saturday target
-date, it sums admission days from the preceding Saturday through Friday;
-a weekly count is available only when all seven daily counts are present.
-The HHS versions precede the first NHSN version, which supersedes them.
-Base forecasts use reports available at the generation date. Script 01
-uses HHS versions for earlier feedback where available, including later
-revisions in the re-run design; scoring uses latest NHSN counts.
+NHSN report versions start on 19 November 2024. Script 00 reconstructs
+the earlier weekly HHS versions with the pinned Delphi aggregation script
+(a Saturday target week sums Saturday to Friday, only when all seven
+daily counts are present); the first NHSN version supersedes them. Base
+forecasts and feedback (also the re-run's later revisions) use the HHS
+versions known at the cutoff; scoring uses the latest NHSN counts.
 
 \subparagraph{Other limitations of the longer-history experiment.}
 Target weeks 4 May--2 November 2024 have incomplete reporting and are
 excluded from learning and scoring; the forecast schedule pauses across
 this gap, and stateful methods carry their corrections and weights across
-it rather than restarting. The gap and the differences between the HHS and
-the later NHSN reports affect both diseases. With four horizons instead of
-five, results pooled over horizons are not directly comparable with those
-of the hub forecasts.
+it. With four horizons instead of five, results pooled over horizons are
+not directly comparable with those of the hub forecasts.
 
 \paragraph{Cleaning and filling.}
 \label{sec:data-issues}
@@ -1759,8 +1373,7 @@ across every location and quantile of a disease--round--horizon
 stateful feedback waits and re-runs omit it; neither substitutes an
 older valid report. Keep the forecast timeline when latest truth is
 unavailable, but omit that target from scoring; earlier valid feedback
-can still be used. Targets 4 May--2 November 2024 are excluded from
-learning and scoring.
+can still be used.
 \item \textbf{Report errors.} A reviewed exclusion table masks identified
 erroneous report versions, retaining later corrections and their target
 weeks. Each exclusion records its evidence; decisions based on later
@@ -1953,18 +1566,13 @@ anew). REF-op
 and \texttt{sqrt\_constant} keep Delphi's own rules
 (Section~\ref{sec:reference-benchmarks}).
 
-Why no tuning: rates tuned on the first season (one winter) were larger
-than the rates chosen in hindsight in 37 of 44 method--cell pairs and
-moved with the set of pooled locations; small fixed rates would have done
-better, but choosing them would use what the evaluation showed. The
-adaptive rate is a rule fixed in advance: Delphi's constant $.03$, chosen
-by Delphi on the flu seasons 2024/25 and 2025/26, which overlap our
-evaluation, so not independent of it, but not chosen on our results. It
-adapts to the size of the errors, not to their drift
-(Section~\ref{sec:quantile-stability}); for a studentized score, whose
-size the scale already fixes, it is close to a constant rate in units of
-$\sigma_t$. Without a tuning season, both winters are learned from and the
-first is only left out of the scores.
+Why no tuning: rates tuned on the first winter were larger than the rates
+chosen in hindsight in 37 of 44 method--cell pairs and moved with the set
+of pooled locations. Delphi's constant $.03$ is fixed in advance (chosen by
+Delphi on the flu seasons 2024/25 and 2025/26, which overlap our
+evaluation, but not on our results). The rate adapts to the size of the
+errors, not to their drift (Section~\ref{sec:quantile-stability}); for a
+studentized score it is close to a constant rate in units of $\sigma_t$.
 
 \paragraph{Reference scales and retrospective initialization.}
 Reference scales use the first 20 consumed rows in release order,
@@ -1979,11 +1587,11 @@ score function $S_t$, pools absolute base errors in tracker units:
  \right\}\right)\right\},\qquad\varepsilon_S=10^{-6}.
  \label{eq:initial-error-scale}
 \end{equation}
-It is the adaptive rate's quantile frozen at the first 20 rows. It bounds
-the studentized scales to $[.05S_0,S_0]$, normalizes the power and spread
-scales (\texttt{normalized\_scale()}) and sets the rates $\kappa S_0$ of
-script 02's rate grid. The reference loss $L_0$ is defined in
-Section~\ref{sec:expert-loss-normalization}.
+It is the adaptive rate's quantile frozen at the first 20 rows. It
+normalizes the power and spread scales (\texttt{normalized\_scale()}),
+bounds the half-IQR scale (\texttt{width\_flip}) to $[.05S_0,S_0]$ and
+sets the rates $\kappa S_0$ of script 02's rate grid; the reference
+loss $L_0$ is defined in Section~\ref{sec:expert-loss-normalization}.
 
 With the default \texttt{replay\_warmup=TRUE}, both constants use the
 eventual first 20 releases and apply from the start. Forecasts before
@@ -2119,27 +1727,17 @@ level. Columns are \texttt{quantile\_loss}, \texttt{log\_quantile\_loss},
 \texttt{coverage\_error}, \texttt{bias} and \texttt{dispersion}. CE averages weeks before taking the absolute
 residual. All feedback designs use the same latest truth; empty windows
 give missing scores. Evaluation losses are never divided by $L_0$.
-Scripts 04/06 display the criterion of the tracker; script 02 displays
-loss per $100{,}000$.
 
 \paragraph{All-location trade-offs.}
 Write $\mathcal L_{j,c}$ and $\mathrm{CE}_{j,c}$ for the mean quantile
 loss and calibration error of method $j$ in case $c$ ($j=0$: the base) and
-$J$ for the number of cases in a set $\mathcal C$. In
-\path{multiqt_peak_reasoning_tradeoff.pdf} the columns are the horizons and
-the blocks the three designs, each with overall, up to peak and after peak;
-lower left is better. Per disease, the first page shows the cases of the 10
-pooled states and the method means
+$J$ for the number of cases in a set $\mathcal C$. The trade-off pages
+(\path{multiqt_peak_reasoning_tradeoff.pdf}, script 04;
+\path{multiqt_error_tradeoff.pdf}, script 02) plot CE against loss, lower
+left is better, for every case and the method means
 $\bigl(J^{-1}\sum_c\mathcal L_{j,c},\ J^{-1}\sum_c\mathrm{CE}_{j,c}\bigr)$,
-means of location scores, not of forecasts or coverage indicators; the
-second the means only; then one page per plotted location.
-\path{multiqt_error_tradeoff.pdf}, p.~1, gives the same means for the fixed
-rates of script 02, and \path{multiqt_peak_reasoning_tradeoff_corrected.pdf}
-the pages of the three corrected designs. Axes vary by panel (limits from
-the 1st--99th percentiles and the means, loss capped near four times the
-base; points outside marked \texttt{>}). The base is an open circle,
-mixtures with common weights are triangles; exact forecast duplicates are
-hidden.
+means of case scores; axes vary by panel (points outside marked
+\texttt{>}), and exact forecast duplicates are hidden.
 
 \paragraph{Evaluation tree.}
 Script 06 splits pooled disease cases by feedback design, then horizon.
@@ -2167,18 +1765,13 @@ $100(\mathcal L_j/\mathcal L_0-1)$, where negative is better.
 
 \paragraph{Forecast curves.}
 Files in \path{multiqt_method_forecasts/} show levels $.1,\ldots,.9$ and
-weekly loss per $100{,}000$ at a fixed horizon; gray marks the first
-season (not scored), dotted lines peaks. Files in \path{multiqt_season_forecasts/} add coverage
-and loss trajectories for selected fixed rates.
-\path{multiqt_base_forecast_paths.pdf} shows full count timelines, median
-paths around all retained peaks and three diagnostic indicators of a turn
-in the base's median path (\texttt{forecast\_path\_indicators()} in R/03:
-a decline along the horizons, a falling nowcast, downward forecast
-revisions). It spans the first season and
-the evaluation; its flu winter 2024/25 peak is in the first season, not
-held-out evidence.
-Weight timelines show how each mixture combines its experts.
-Gap dates are listed in Section~\ref{sec:data-issues}.
+weekly loss per $100{,}000$ at a fixed horizon (gray: the first season,
+not scored; dotted: peaks); \path{multiqt_season_forecasts/} adds coverage
+and loss for selected fixed rates. \path{multiqt_base_forecast_paths.pdf}
+shows the count timelines, the base's median paths around the peaks and
+three indicators of a turn in them (\texttt{forecast\_path\_indicators()}:
+a decline along the horizons, a falling nowcast, downward revisions), over
+the first season and the evaluation.
 
 \subsection{Methods}
 \label{sec:methods}
@@ -2187,12 +1780,12 @@ evaluation conventions unless stated otherwise.
 
 \paragraph{Methods run.} Every tracker learns at the adaptive rate
 (Section~\ref{sec:learning-rates}); nothing is tuned.
-Table~\ref{tab:methods-run} lists the 21 methods run besides the base, in
+Table~\ref{tab:methods-run} lists the 29 methods run besides the base, in
 the groups of script 04's forecast pages, with the section that defines
-each. Another 31 methods stay in the code but are not run
-(\texttt{paused\_methods} in \texttt{R/03\_functions.R}; deleting a name
-runs the method again); Table~\ref{tab:methods-paused} gives each in one
-line with the result that paused it.
+each; the last 7 are diagnostic controls, never ranked. Another 31 methods
+stay in the code but are not run (\texttt{paused\_methods} in R/03;
+deleting a name runs the method again); Table~\ref{tab:methods-paused}
+gives each with the result that paused it.
 
 \begin{center}\small
 \renewcommand{\arraystretch}{1.15}
@@ -2213,8 +1806,11 @@ Sign-flip experts & \texttt{power\_flip}, \texttt{width\_flip}; polar MultiQT
  \texttt{polar} & \ref{sec:two-phase-methods}\\
 Two-phase trackers & \texttt{phase\_power}; \texttt{phase\_oracle} (phase in hindsight)
  & \ref{sec:two-phase-methods}\\
-Bias and phase probabilities & \texttt{phase\_angle}, \texttt{phase\_hidden};
+Bias and phase probabilities & \texttt{phase\_angle}, \texttt{phase\_gam};
  \texttt{hidden\_oracle} (phase in hindsight) & below\\
+Controls (diagnostic) & \texttt{angle\_slow\_only}, \texttt{angle\_rate\_025},
+ \texttt{angle\_rate\_05}, \texttt{angle\_rate\_1}, \texttt{angle\_abs},
+ \texttt{angle\_rate\_only}; \texttt{hidden\_uniform} & below\\
 \bottomrule
 \end{tabularx}
 \end{center}
@@ -2298,30 +1894,37 @@ Methods & What they do & Why paused\\
 \end{center}
 
 \paragraph{Bias and phase probabilities: \texttt{phase\_angle} and
-\texttt{phase\_hidden}.} Script 05 (\path{R/05_phase_probabilities.R}) computes,
-for the base and the pooled locations, the probabilities known at each
-cutoff (Section~\ref{sec:phase-predictors}, Table~\ref{tab:phase-specifications}).
-Both methods use the power scale (Table~\ref{tab:scores-tested}) at the adaptive
-rate of \texttt{phase\_power} (\texttt{phase\_weighted\_multiqt()}):
-\begin{itemize}[leftmargin=*,itemsep=1pt]
-\item \texttt{phase\_angle}: the angle~\eqref{eq:phase-angle} with the bias
-probability $p_t$ of the GAM~\eqref{eq:bias-gam} (label as of target-week end
-$+11$ days for COVID, $+4$ days for flu) and a slow per-level offset at a tenth
-of the rate, so that the overall coverage keeps its guarantee
-(Proposition~\ref{prop:phase-weighted});
-\item \texttt{phase\_hidden}: three free phases~\eqref{eq:three-phase} with
-the phase probabilities $P_t^k$ at issuance and $W_{s,t}^k$, those of the
-learned row's target week as known when its report arrives, at learning.
-\end{itemize}
-Both run for both diseases, so that each is compared on the other disease
-as well. Outside the pooled locations they have no inputs and no
-forecasts. The benchmark \texttt{hidden\_oracle} is \texttt{phase\_hidden}
-with the true phase of each target week in place of $P_t^k$ and
-$W_{s,t}^k$: rise up to and including the nearest peak of the latest
-counts, overshoot in weeks 1 to 4 after it, tail from week 5 (each
-component floored at $0.005$, as the inputs are). It needs no phase inputs
-and runs for every location; like \texttt{phase\_oracle}, it is drawn
-hatched in the tree and the bar plot and never ranked.
+\texttt{phase\_gam}.} Both use the power scale
+(Table~\ref{tab:scores-tested}) at the adaptive rate of
+\texttt{phase\_power} (\texttt{phase\_weighted\_multiqt()}) and the
+probabilities of script 05 (Section~\ref{sec:phase-predictors}):
+\texttt{phase\_angle} the angle~\eqref{eq:phase-angle} with the bias
+probability $p_t$ and a slow per-level offset at a tenth of the rate,
+\texttt{phase\_gam} the
+three phases~\eqref{eq:three-phase} with the $P_t^k$ of the phase GAM
+(Section~\ref{sec:hidden-phase-model}) at issuance and
+$W_{s,t}^k$ at learning. Both run for both diseases, in the pooled
+locations only (elsewhere they have no inputs). The benchmark
+\texttt{hidden\_oracle} is \texttt{phase\_gam} with the true phase of
+each target week (rise up to and including the nearest peak of the latest
+counts, overshoot in weeks 1 to 4, tail from week 5; floored at $.005$ as
+the inputs are); it runs everywhere and, like \texttt{phase\_oracle}, is
+hatched in the plots and never ranked.
+
+\paragraph{Controls.} Each control changes one ingredient, with the base,
+scale, rate, warmup, inputs and feedback of the method it tests.
+Of \texttt{phase\_angle}: one power-scale offset at $.1$, $.25$, $.5$ or $1$
+times its rate (\texttt{angle\_slow\_only}: the slow offset alone, $p_t$
+fixed at $\frac12$; \texttt{angle\_rate\_025}, \texttt{\_05}, \texttt{\_1});
+the angle with $|1-2p_t|$ in forecast and update, so no reversals
+(\texttt{angle\_abs}); one offset that learns at $\{.1+(1-2p_t)^2\}$ times
+the rate of the learning week $t$ and is issued without the multiplier
+(\texttt{angle\_rate\_only}).
+Of \texttt{phase\_gam}: equal probabilities $\frac13$, one tracker at a
+third of the rate (\texttt{hidden\_uniform}). They are drawn on the pages
+``Angle + slow offset: controls'' and ``Three phases: controls'' of
+\path{multiqt_method_forecasts/}, and four of them below their method in the
+bar plots; they are not in the tree or the trade-off pages.
 
 \subsubsection{Single trackers}
 \label{sec:single-trackers}
@@ -2378,14 +1981,10 @@ additive correction with one that scales with the level
 \subsubsection{Studentized scores}
 \label{sec:studentized-code-updates}
 \paragraph{Studentized trackers.}
-Studentized methods track counts around the full base $b_t$. After
-processing available feedback, return
-\begin{equation}
- q_t=\Pi_\K^{A_t^{-2}}\bigl(b_t+A_t\tilde u_t\bigr).
- \label{eq:studentized-implementation}
-\end{equation}
-For a common scale, the projection is the ordinary isotonic projection.
-After warmup, the delayed update is applied to the hidden state,
+Studentized methods issue
+$q_t=\Pi_\K^{A_t^{-2}}(b_t+A_t\tilde u_t)$~\eqref{eq:weighted-projection}
+(ordinary isotonic projection for a common scale) and, after warmup,
+update the hidden state with the delayed feedback,
 \begin{equation}
  \tilde u_t^\alpha
  =\tilde u_{t-1}^\alpha+
@@ -2393,11 +1992,9 @@ After warmup, the delayed update is applied to the hidden state,
  \left(\alpha-\ind\{\bar y_s^{(d)}\le q_s^\alpha\}\right).
  \label{eq:studentized-delayed-code}
 \end{equation}
-Compare each report with its historical forecast $q_s$, reconstructed
-inside a re-run when applicable. Project only the forecast; the hidden
-state carries forward throughout the run. Each method learns at the
-adaptive rate~\eqref{eq:adaptive-rate} of its own studentized scores
-$(\bar y_s^{(d)}-b_s^\alpha)/\sigma_s^\alpha$, in units of $\sigma_t$.
+each report compared with its issued forecast $q_s$ (reconstructed inside
+a re-run), at the adaptive rate~\eqref{eq:adaptive-rate} of its own
+scores $(\bar y_s^{(d)}-b_s^\alpha)/\sigma_s^\alpha$.
 
 \paragraph{Scales.}
 The scales are rows of Table~\ref{tab:scores-tested}, functions of the
@@ -2420,9 +2017,11 @@ until 20 November the base width $(b_t^{.9}-b_t^{.1})/2.563$), floored at
 one count and clipped to $[.05S_0,S_0]$; the bounds would cut the peaks of
 the other two scales and are not applied there. All three trackers run on
 the full base with $\tilde u_{\mathrm{init}}=0$. Studentization rescales the
-accumulated correction, not only the newest increment; the per-level spread
-scale keeps the guarantee of Section~\ref{sec:notation} only inside the
+accumulated correction, not only the newest increment; with the per-level
+spread scale, a step keeps tied levels in order only inside the
 band~\eqref{eq:scale-band}.
+% Before 2 December 2026: ``the per-level spread scale keeps the guarantee of
+% Section~\ref{sec:notation} only inside the band'' (commented-out band claim).
 
 \paragraph{Sign-flip experts and two-phase trackers.}
 \label{sec:two-phase-methods}
@@ -2462,23 +2061,19 @@ every level. Likewise the log-scale residual,
  \label{eq:log-tracker-scale}
 \end{equation}
 is about the studentized score \eqref{eq:student-score} with
-$\sigma_t^\alpha=1+b_t^\alpha$ and $\tilde\theta_t^\alpha$ in the role of
-$\tilde u_t^\alpha$; the tracker itself uses the exact coverage events. This
-scale is known at the cutoff, and a change of it rescales the whole
-accumulated correction (Section~\ref{sec:common-scales}). In general a
-transform studentizes by the reciprocal of its derivative at the base
-(Section~\ref{sec:transform-scores}): $1+b_t^\alpha$ for \texttt{log1p}, one
-for \texttt{identity}, a multiple of $\sqrt{b_t^\alpha}$ for the square-root
-trackers of Delphi (Section~\ref{sec:reference-benchmarks}).
-Section~\ref{sec:base-width-failure} shows what level-tied scales do after
-peaks.
+$\sigma_t^\alpha=1+b_t^\alpha$, the reciprocal derivative of the transform
+(Section~\ref{sec:transform-scores}; for Delphi's square-root trackers a
+multiple of $\sqrt{b_t^\alpha}$), and a change of it rescales the whole
+accumulated correction (Section~\ref{sec:base-width-failure}).
 
 \paragraph{Scores and scales tested.}
 \label{sec:scores-tested}
 A score is a transform $\psi_t(y)-\psi_t(b_t^\alpha)$~\eqref{eq:transform-score},
 which always keeps inward flow, or a residual divided by a
 scale~\eqref{eq:student-score}, common to all levels (always inward flow) or
-one per level (only inside the band~\eqref{eq:scale-band}).
+one per level (a step keeps tied levels in order only inside the
+band~\eqref{eq:scale-band}).
+% Before 2 December 2026: ``(only inside the band)'' for inward flow (commented-out band claim).
 Table~\ref{tab:scores-tested} lists the 20 scores of the base shown in
 \path{multiqt_score_stationarity/} and Section~\ref{sec:score-stationarity}.
 They come from five ideas: the trackers in use (Delphi's production trackers
@@ -2515,8 +2110,8 @@ revisions: the earlier cutoffs forecasting the same target week;
 $\mathrm{med}_t$, $\mathrm{mad}_t$: median and median absolute deviation (at
 least 1) of the last 26 reports known at the cutoff; $F_{b_t}$: the base's
 distribution function, linear in $\Phi^{-1}(\alpha)$ between the levels.
-Drift ratio (Section~\ref{sec:score-stationarity}): mean over the 10 largest
-states without Florida and horizons $-1$ to $3$; 1: no drift beyond chance.}
+Drift ratio (Section~\ref{sec:score-stationarity}): mean over the 10 pooled
+states and horizons $-1$ to $3$; 1: no drift beyond chance.}
 \label{tab:scores-tested}\\
 \toprule
 Score & $S_t^\alpha(y)$ & Kind & Uses (delay) & Source & \multicolumn{2}{c}{Drift ratio}\\
@@ -2560,30 +2155,25 @@ asinh, window & $\operatorname{asinh}\frac{y-\mathrm{med}_t}{\mathrm{mad}_t}-\op
 \subsubsection{Weighted experts}
 \setcounter{secnumdepth}{4}
 \label{sec:expert-weighting}
-An expert is a complete forecasting procedure; a bank is the set being
-combined. Weights learn from quantile losses separately for each
-location--horizon case. An adaptive rate changes their responsiveness.
+An expert is a complete forecasting procedure, a bank the set combined;
+weights learn from quantile losses separately for each case.
 
 \paragraph{Mixtures and feedback losses}
-For $K$ experts, let $f_{k,t}^\alpha$ be the forecast of expert $k$ and
-$w_k^\alpha$ its weight. Suppressing time indices for one forecast,
-form the mixture $\hat q$ and repair any crossings:
+For $K$ experts with forecasts $f_k^\alpha$ and weights $w_k^\alpha$
+(time indices suppressed), the mixture is
 \begin{equation}
  \hat q^\alpha=\sum_{k=1}^K w_k^\alpha f_k^\alpha,
  \qquad w_k^\alpha\ge0,\quad \sum_{k=1}^K w_k^\alpha=1,
  \qquad q=\Pi_\K(\hat q).
  \label{eq:expert-mixture}
 \end{equation}
-Per-quantile weights can introduce crossings, repaired by isotonic
-projection. Common weights replace $w_k^\alpha$ by $w_k$ and preserve
-order when every expert is ordered. All mixtures average counts.
-
+in counts; the projection repairs the crossings that per-quantile weights
+can introduce (common weights $w_k$ keep ordered experts ordered).
 Let $n$ count processed feedback updates, with forecast row $s(n)$ and
-its report $\bar y_{s(n)}^{(d)}$ \eqref{eq:initial-feedback-values}; in a
-re-run at reference week $t$, the report current then,
-$y_{s(n)}^{[\iota_t]}$, takes its place. Score the expert forecasts for
-that row, using $L$ for unnormalized losses and $\ell$ for losses
-normalized by $L_0$:
+its report $\bar y_{s(n)}^{(d)}$ \eqref{eq:initial-feedback-values} (in a
+re-run at week $t$, $y_{s(n)}^{[\iota_t]}$). The losses of the issued
+(in a re-run, reconstructed) expert forecasts, unnormalized ($L$) and
+normalized by $L_0$ ($\ell$), are
 \begin{align}
  L_{k,n}^\alpha
  &=\rho_\alpha\!\left(f_{k,s(n)}^\alpha/c_{\mathrm{scale}},
@@ -2594,15 +2184,12 @@ normalized by $L_0$:
  &\ell_{k,n}&=\frac{1}{m}\sum_{\alpha\in\A}\ell_{k,n}^\alpha.
  \label{eq:normalized-expert-loss}
 \end{align}
-The same $L_0$ applies to all experts and levels within a case and
-feedback design (Section~\ref{sec:expert-loss-normalization}). Score the
-originally computed forecasts in stateful learning and the reconstructed
-forecasts in a re-run.
+with one $L_0$ per case and design
+(Section~\ref{sec:expert-loss-normalization}).
 
 \paragraph{Exponential updates and optional sharing}
-Let $w_{k,n}^\alpha$ and $\lambda_n^\alpha$ be the weight and rate
-before update $n$. Before optional sharing, update separately at each
-level to obtain $\bar w_{k,n+1}^\alpha$:
+With $w_{k,n}^\alpha$ and $\lambda_n^\alpha$ the weight and rate before
+update $n$, each level is updated separately,
 \begin{equation}
  \bar w_{k,n+1}^\alpha
  =\frac{w_{k,n}^\alpha\exp(-\lambda_n^\alpha\ell_{k,n}^\alpha)}
@@ -2610,27 +2197,15 @@ level to obtain $\bar w_{k,n+1}^\alpha$:
          \exp(-\lambda_n^\alpha\ell_{j,n}^\alpha)}.
  \label{eq:level-expert-weight-step}
 \end{equation}
-With common weights, there is one update using the mean loss:
-\begin{equation}
- \bar w_{k,n+1}
- =\frac{w_{k,n}\exp(-\lambda_n\ell_{k,n})}
-        {\sum_{j=1}^K w_{j,n}\exp(-\lambda_n\ell_{j,n})}.
- \label{eq:normalized-expert-weight-step}
-\end{equation}
-Lower loss increases relative weight; larger $\lambda$ strengthens the
-response. Weights start uniformly, and $\lambda=0$ keeps equal weights.
-
-When sharing is enabled with fraction $\gamma$, follow the exponential
-step by
+common weights once with the mean loss $\ell_{k,n}$ (drop $\alpha$).
+Weights start uniform; $\lambda=0$ keeps them equal. Sharing with
+$\gamma=1/(2H)$ (zero when disabled) follows the step and lets
+downweighted experts recover:
 \begin{equation}
  w_{k,n+1}^\alpha
  =(1-\gamma)\bar w_{k,n+1}^\alpha+\gamma/K.
  \label{eq:expert-fixed-share}
 \end{equation}
-Omit $\alpha$ for common weights. Sharing helps downweighted experts
-recover: use $\gamma=1/(2H)$ when enabled and zero otherwise.
-Table~\ref{tab:expert-combinations} distinguishes sharing from common
-weights across levels.
 
 \paragraph{Adaptive learning rates}
 \label{sec:adaptive-expert-weighting}
@@ -2686,15 +2261,9 @@ per case and delay:
  \qquad\varepsilon_L=10^{-6}.
  \label{eq:expert-reference-loss}
 \end{equation}
-Losses are relative to the initial mean base loss, so $\lambda$ is
-unit-free: a change of count units scales $L$ and $L_0$ alike and leaves
-the weights unchanged. After the first $H$ updates the normalization
-cancels: $M_r^\alpha$ scales by $L_0^{-2}$, so the adaptive
-rate~\eqref{eq:adaptive-expert-rate} scales by $L_0$ and
-$\lambda_n^\alpha\ell_{k,n}^\alpha=\lambda_n^{\alpha,\mathrm{raw}}L_{k,n}^\alpha$
-for the same weight history, for per-quantile and
-common weights. $L_0$ thus matters only for the first $H$ updates at
-$\lambda_{\mathrm{start}}$.
+so $\lambda$ is unit-free. After the first $H$ updates the normalization
+cancels ($M_r^\alpha$ scales by $L_0^{-2}$, the rate by $L_0$): $L_0$
+matters only for the first $H$ updates at $\lambda_{\mathrm{start}}$.
 
 \paragraph{Expert combinations implemented in the code}
 \label{sec:expert-combinations}
@@ -2723,35 +2292,19 @@ ones in Table~\ref{tab:methods-paused}).
 \end{center}
 
 \subparagraph{The weekly-start bank.}
-The weekly-start bank adds a fresh copy of Fixed MultiQT, at the adaptive
-rate, at every retained reference week once initialization permits;
-with warmup replay, starts begin in the first round. The copy started at
-week $t_k$ issues the base at $t_k$, with zero correction, and then
-learns only from the reports on its own forecasts, the rows $s\ge t_k$;
-reports on earlier rows are ignored. Older copies keep their accumulated
-corrections, and there is no permanent zero-rate expert. At week $t$ the
-bank thus holds corrections learned over every window that ends at $t$
-and starts at a retained week; the newest copy is still the base.
-Starts are counted in retained reference weeks, not elapsed weeks, so a
-gap without forecasts adds no copies.
-
-\texttt{restart\_uniform} gives all copies started so far equal weights
-and learns nothing. \texttt{restart\_\allowbreak recent} learns the weights of the
-$K_{\mathrm{recent}}=8$ most recent copies $\mathcal B_t$ as in
-\eqref{eq:level-expert-weight-step}--\eqref{eq:adaptive-expert-rate},
-with sharing $\gamma=1/(2H)$, or of all copies if fewer have started;
-older copies retire:
-\begin{equation}
- \hat q_t^\alpha=\sum_{k\in\mathcal B_t}w_{k,t}^\alpha f_{k,t}^\alpha,
- \qquad\sum_{k\in\mathcal B_t}w_{k,t}^\alpha=1,
- \qquad q_t=\Pi_\K(\hat q_t).
- \label{eq:recent-start-mixture}
-\end{equation}
-This limits the age of the corrections without detecting peaks: no
-correction older than eight starts enters the forecast. A new copy
-receives weight after the released feedback is processed and before the
-forecast is issued, so a new color band in the weight plots alone does
-not show lower loss.
+A fresh copy of Fixed MultiQT at the adaptive rate starts at every
+retained reference week (from the first round with warmup replay; a gap
+without forecasts adds no copies). The copy started at week $t_k$ issues
+the base at $t_k$ and learns only from the reports on its own forecasts,
+the rows $s\ge t_k$; at week $t$ the bank thus holds the corrections
+learned over every window that ends at $t$. \texttt{restart\_uniform}
+gives all copies equal weights; \texttt{restart\_\allowbreak recent} learns
+the weights of the $K_{\mathrm{recent}}=8$ most recent copies as
+in~\eqref{eq:level-expert-weight-step}--\eqref{eq:adaptive-expert-rate},
+with sharing, and older copies retire: no correction older than eight
+starts enters the forecast, without detecting peaks. A new copy receives
+weight before the forecast is issued, so a new colour band in the weight
+plots alone does not show lower loss.
 
 \setcounter{secnumdepth}{3}
 
@@ -2838,23 +2391,20 @@ differ from coverage of the returned forecast. Both appear under
 
 \section{Results}
 \label{sec:results}
-The results come from the run of 18 November 2026 (on the server, both
-bases) with the methods of Section~\ref{sec:methods}: CMU--TimeSeries
-submissions as the base (our own base in
-Section~\ref{sec:results-longer-history}), every tracker at the adaptive
-rate and nothing tuned (Section~\ref{sec:learning-rates}), learning from
-November 2024 on, evaluation from June 2025 through September 2026, scored
-against the latest counts. The methods it shares with the run of 13
-November have identical scores there. Paused methods are not reported;
-Table~\ref{tab:methods-paused} gives the result that paused each. Unless
-stated otherwise, a number is the change of a pooled mean relative to the
-base, in percent: of the quantile loss per $100{,}000$ (``loss'') or of the
-calibration error (CE). Pooled means weight every location--horizon case
-equally over the 10 largest states without Florida and all horizons
-(Section~\ref{sec:data-preparation}, ``Locations''); negative is better.
-``Up to peak'' and ``after peak'' are the windows of
-Section~\ref{sec:evaluation-design}. Where a table gives one number per
-method and window, it is the mean over the six disease--design cells.
+The results come from the run of 18 November 2026 (server, both bases),
+and for \texttt{phase\_angle}, \texttt{phase\_hidden},
+\texttt{hidden\_oracle} and the controls from that of 24 November, in which
+every other method's scores are identical: CMU--TimeSeries submissions as
+the base (our own in Section~\ref{sec:results-longer-history}), every
+tracker at the adaptive rate, nothing tuned, learning from November 2024
+on, evaluation from June 2025 through September 2026 against the latest
+counts. Unless stated otherwise, a number is the change of a pooled mean
+relative to the base, in percent, of the quantile loss per $100{,}000$
+(``loss'') or of the calibration error (CE); pooled means weight every
+location--horizon case of the 10 pooled states equally; negative is
+better. ``Up to peak'' and ``after peak'' are the windows of
+Section~\ref{sec:evaluation-design}; one number per method and window is
+the mean over the six disease--design cells.
 
 The tables summarize; the plots in \path{output/pdf/} show every disease,
 horizon, design and plotted location. The pages cited below:
@@ -2880,16 +2430,18 @@ corrected version), \path{multiqt_evaluation_tree_bias.pdf} (bias and
 dispersion below the loss panels) and, from script 04,
 \path{multiqt_peak_reasoning_tradeoff_corrected.pdf}.
 \item \path{multiqt_method_forecasts/} (script 04), one file per disease,
-horizon and design: nine pages per location, one per method group
-(``Single trackers'', ``Log1p tracker'', ``Leak chosen online'',
-``Weekly starts: immediate admission'', ``Power scale'', ``Spread scale'',
-``Sign-flip experts'', ``Two-phase trackers'', ``Phase from outside
-data''), eight for the US, which has no phase inputs: US pp.~1--8,
-California 9--17, Texas 18--26, New York 27--35, Pennsylvania 36--44.
+horizon and design: one page per method group (``Single trackers'',
+``Log1p tracker'', ``Leak chosen online'', ``Weekly starts: immediate
+admission'', ``Power scale'', ``Spread scale'', ``Sign-flip experts'',
+``Two-phase trackers'', ``Bias and phase probabilities''), for the states
+then the two control pages: US pp.~1--9, California 10--20, Texas 21--31,
+New York 32--42, Pennsylvania 43--53.
 \item \path{multiqt_weight_timelines/} (script 04), one file per disease,
-horizon and design: five pages per location (US pp.~1--5, California
-6--10, and so on): the weekly starts, the leak bank, the sign-flip experts,
-then the weekly starts of the power and of the spread scale.
+horizon and design: the weekly starts, the leak bank, the sign-flip
+experts, the weekly starts of the power and of the spread scale, for the
+states then the probabilities and contributions of \texttt{phase\_angle}
+and \texttt{phase\_hidden}: US pp.~1--5, California 6--12, Texas 13--19,
+New York 20--26, Pennsylvania 27--33.
 \end{itemize}
 The bar plot and the tree
 show the loss reduction, $100(1-\text{pooled loss}/\text{pooled base
@@ -2953,8 +2505,9 @@ at $19\%$ to $20\%$ less calibration error, about half the loss of their
 tracker, by shrinking the correction rather than
 switching its sign; the angle of polar MultiQT does not turn either. The
 phase in hindsight (\texttt{phase\_oracle}) beats the base in every cell
-($-1.9\%$; up to peaks $-9.7\%$), but neither the base's forecasts nor the
-reports known at the cutoff predict the sign of the bias (AUC about $0.5$).
+($-1.9\%$; up to peaks $-9.7\%$), but the base's trend and the reports
+known at the cutoff alone do not predict the sign of the bias (AUC about
+$0.5$).
 [Section~\ref{sec:results-phase}.]
 \item \textbf{The bias and phase probabilities}
 (Section~\ref{sec:phase-predictors}). On the longer history
@@ -2984,14 +2537,8 @@ COVID at delay 0. [Section~\ref{sec:results-locations}.]
 
 \subsection{Fixed rates: what the trade-off plots show}
 \label{sec:results-fixed-rates}
-Script 02 runs Fixed MultiQT, untuned, on a dense grid of rates
-$\eta=\kappa S_0$, $\kappa\in[.01,.45]$, for every location, horizon and
-feedback design. \path{multiqt_phase_rate_tradeoffs.pdf} shows the pooled
-loss and calibration error against $\kappa$ by horizon, overall, up to
-and after peaks; \path{multiqt_error_tradeoff.pdf} plots calibration
-error against loss for each location and horizon.
-Table~\ref{tab:fixed-rate-summary} averages the pooled changes over the
-three feedback designs.
+Script 02 runs Fixed MultiQT on a dense grid of rates $\eta=\kappa S_0$,
+$\kappa\in[.01,.45]$, for every location, horizon and feedback design.
 
 \begin{center}\small
 \renewcommand{\arraystretch}{1.15}
@@ -3042,10 +2589,7 @@ $-60\%$ against $-26\%$). At the nowcast horizon, $\kappa=.01$ lowers the
 loss for both diseases (COVID $-3.1\%$, flu $-0.8\%$) and the
 calibration error by about half ($-49\%$, $-47\%$); apart from flu at
 $h=0$ ($-0.2\%$), these are the only horizons where Fixed MultiQT beats
-the base overall.
-\item \textbf{Locations} (\path{multiqt_error_tradeoff.pdf}) follow the
-same pattern: larger rates move the points towards lower calibration
-error and higher loss, separately up to and after peaks.
+the base overall. The single locations follow the same pattern.
 \end{itemize}
 \emph{Plots.} The curves behind Table~\ref{tab:fixed-rate-summary}:
 \path{multiqt_phase_rate_tradeoffs.pdf}, pp.~1--3 (pooled, one page per
@@ -3086,9 +2630,8 @@ $+1.3\%$, $+0.9\%$ loss (COVID) and $+2.9\%$ to $+3.5\%$ (flu); CE $+12\%$,
 $-4\%$, $-5\%$ (COVID) and $-15\%$, $-20\%$, $-27\%$ (flu). Delay 0, which
 learns the low first reports, calibrates worst, the re-run best, as at
 equal rates. With the corrected labels most of delay 0's disadvantage goes
-(Fixed MultiQT, COVID: $+54\%$ becomes $+0\%$; over the 20 methods run the
-median COVID calibration error falls by 27 points;
-Section~\ref{sec:results-corrected-labels}, Table~\ref{tab:corrected-designs}).
+(Fixed MultiQT, COVID: $+54\%$ becomes $+0\%$; median over 20 methods $-27$
+points, Table~\ref{tab:corrected-designs}).
 
 \emph{Plots.} At equal rates: \path{multiqt_phase_rate_tradeoffs.pdf},
 pp.~1--3, and the rows of \path{multiqt_error_tradeoff.pdf}, p.~1. At the
@@ -3100,17 +2643,18 @@ corrected version, same pages) and the first split of
 
 \subsection{Corrected labels}
 \label{sec:results-corrected-labels}
-The corrected designs of Section~\ref{sec:corrected-labels} in the run of 18
-November: every method at its adaptive rate, the 10 states, all horizons,
-evaluation period, cases weighted by their weeks.
-Table~\ref{tab:corrected-designs} counts, over the 20 methods run (all but
-the base and the hindsight oracle), how often the corrected design has the
-lower calibration error and the lower loss than its uncorrected design, with
-the median change in points of the change versus the base, on both bases.
+Table~\ref{tab:corrected-designs} counts, over the 20 methods run on 20
+November (all but the base and \texttt{phase\_oracle}; \texttt{phase\_angle}
+and \texttt{phase\_hidden} still with the bias and phase models of that
+date, their current versions in the last bullet), how often the corrected
+design of Section~\ref{sec:corrected-labels} has the lower calibration
+error and the lower loss than its uncorrected design, with the median
+change in points of the change versus the base (10 states, all horizons,
+cases weighted by their weeks).
 
 \begin{table}[ht]
 \centering\small
-\caption{Corrected against uncorrected designs: number of the 20 methods run
+\caption{Corrected against uncorrected designs: number of the 20 methods
 with a lower calibration error (CE) and a lower loss, and the median change
 (points of the \% change versus the base; negative is better). CMU base:
 horizons $-1$ to $3$, June 2025 to September 2026; longer history: horizons
@@ -3155,8 +2699,7 @@ improves in most methods (COVID: lower CE in 18 and lower loss in 15 of 20).
 \item \textbf{After peaks the corrected labels cost}, in every design, most at
 delay 0 (COVID: higher loss in all 20 methods, median $+2.0$ points), where
 the low first reports had pushed the forecasts down when the base was too
-high. This is the expected price
-(Proposition~\ref{prop:corrected-labels}(c)): the labels are calibrated for
+high. This is the expected price: the labels are calibrated for
 the latest counts, and after peaks the late reaction is the dead time of $h+1$
 weeks, not the labels.
 \item \textbf{The loss overall changes little} (medians within $\pm0.2$
@@ -3168,21 +2711,21 @@ corrected labels lower the calibration error of every method at delay 0
 (COVID median $-18$ points, flu $-15$), and after peaks they cost less than
 with the CMU base (COVID delay 0 $+0.9$ points of loss).
 \item \textbf{The two methods with the bias and phase probabilities}
-(\texttt{phase\_angle}, \texttt{phase\_hidden};
-Section~\ref{sec:results-phase-outside}) behave like the others: corrected
+(\texttt{phase\_angle}, \texttt{phase\_hidden} with the models of
+Section~\ref{sec:phase-predictors}) behave like the others: corrected
 labels change their loss by at most $0.33$ points overall (horizons 1 to 3)
 and lower their calibration error at delay 0 in 7 of the 8 cells (CMU COVID:
 \texttt{phase\_angle} $+10\%$ becomes $-5\%$, \texttt{phase\_hidden} $+31\%$
-becomes $-4\%$); after peaks they cost up to $3.2$ points at delay 0
-(\texttt{phase\_hidden}, CMU COVID) and almost nothing in the re-run.
+becomes $-4\%$; CMU flu \texttt{phase\_hidden} unchanged at $-31\%$); after
+peaks they cost up to $3.2$ points at delay 0 (\texttt{phase\_hidden}, CMU
+COVID) and almost nothing in the re-run.
 \end{itemize}
 \emph{Plots and tables.} \path{multiqt_feedback_bars_corrected.pdf}
 (script 06, each design next to its corrected version; pooled on pp.~1 and
 7), \path{multiqt_peak_reasoning_tradeoff_corrected.pdf} and the
 per-combination PDFs \texttt{*corrected.pdf} (script 04); the tree and the
 other plots keep the three uncorrected designs. The table:
-\path{workflow_notes_tables.txt} in \path{agent/outputs/phase_angle/}, from
-\path{workflow_notes_tables.R} in \path{agent/scripts/phase_angle/}.
+\path{agent/outputs/phase_angle/workflow_notes_tables.txt}.
 
 \subsection{Single trackers: additive, leaky, log1p and Delphi's}
 \label{sec:results-trackers}
@@ -3307,9 +2850,9 @@ scale loses more.
 \end{itemize}
 \emph{Plots.} \path{multiqt_feedback_bars.pdf}, groups ``Power scale'' and
 ``Spread scale'' (pooled: pp.~1 and 7); the forecasts on pages 5 and 6 of
-each location's nine in
+each location in
 \path{multiqt_method_forecasts/}; the weights of the weekly starts per scale
-on pages 4 and 5 of each location's five in \path{multiqt_weight_timelines/}.
+on pages 4 and 5 of each location in \path{multiqt_weight_timelines/}.
 
 \subsubsection{Why scales that grow with the forecast lose after peaks}
 \label{sec:base-width-failure}
@@ -3502,6 +3045,51 @@ title. Every candidate's drift ratio, running quantile, MultiQT and
 thresholds up to and after the peak: \path{output/results/score_selection/}
 (\path{summary.txt} and CSV files); script \path{R/07_score_selection.R}.
 
+\emph{Formulas of the plots.} Fix a disease, a horizon and a score of
+Table~\ref{tab:scores-tested}; the scales from reports use feedback delay 0.
+For a case $c$ (one of the 10 pooled states) and a round $t$, let
+$r_t^\alpha=S_t^\alpha(y_t^\star)$ be the realized score against the latest
+count, filled rounds left out, and
+\[
+ \varsigma_c=\operatorname{median}\bigl\{|r_t^\alpha|:\ t\text{ a round of }c,\
+ \alpha\in\A,\ r_t^\alpha\text{ finite}\bigr\}
+\]
+its median absolute value over all rounds and levels of the case, which puts
+the states on one scale. With the nearest peak $p(t)$ of
+Section~\ref{sec:evaluation-design}, the rows of week $w$ relative to the
+peak, pooled over the cases, are
+\[
+ \mathcal T(w)=\bigl\{(c,t):\ (T_t-p(t))/7=w,\ r_t^\alpha\text{ finite for
+ all }\alpha\in\A\bigr\}.
+\]
+The threshold a tracker at level $\alpha$ would need in week $w$ is the
+empirical $\alpha$-quantile $Q_\alpha$ (type 7 of R) of the normalized
+scores of that week,
+\begin{equation}
+ \hat u^\alpha(w)=Q_\alpha\bigl\{r_t^\alpha/\varsigma_c:\ (c,t)\in\mathcal T(w)\bigr\},
+ \qquad w=-7,\ldots,8,
+ \label{eq:score-thresholds-by-week}
+\end{equation}
+the empirical counterpart of $u_t^\star$ (Section~\ref{sec:quantile-stability}),
+pooled over the states and peaks of that week. The first page of each PDF of
+\path{multiqt_score_stationarity/} draws $\hat u^\alpha(w)$ at
+$\alpha=.1,.5,.9$, flat for a quantile-stable score; its other pages draw
+$r_t^\alpha/\varsigma_c$ of one location over the target dates.
+\path{multiqt_score_dispersion/} (one PDF per disease and horizon, the pooled
+page only) draws the dispersion of these thresholds,
+\begin{equation}
+ \mathrm{Disp}_u(w)=\frac{1}{|\A_+|}\sum_{\alpha\in\A_+}\hat u^\alpha(w)
+ -\frac{1}{|\A_-|}\sum_{\alpha\in\A_-}\hat u^\alpha(w)
+ \label{eq:score-dispersion}
+\end{equation}
+(thick line), and $\hat u^{.9}(w)-\hat u^{.1}(w)$, the gap between the outer
+lines of the first page (thin line). $\mathrm{Disp}_u$ has the form of
+$\mathrm{Disp}$ in~\eqref{eq:evaluation-bias} with thresholds in place of
+coverage gaps, so its sign runs the other way: $\mathrm{Disp}_u(w)<0$ means
+the base is too wide in the units of the score, $\mathrm{Disp}_u(w)>0$ too
+narrow or shifted differently in the states and peaks of week $w$; a pure
+shift of the base gives zero.
+
 \subsection{Weekly starts}
 \label{sec:results-weighting}
 \begin{center}\small
@@ -3658,48 +3246,37 @@ coarse. The gap to \texttt{phase\_power} ($3.3$ points of loss) and to
 probability could at most recover with this tracker.
 \end{itemize}
 
-\paragraph{A probability from the forecasts and the reports.} Can the
-sign of the bias be predicted at the cutoff from what the base and the
-reports show? An online logistic regression, per disease, pooled over the
-10 states and the horizons and refitted every week on the rows labelled by
-then (report at delay 1), predicted $\ind\{y_t<b_t^{.5}\}$, the base median
-too high, from the base's projected growth over the horizons of the cutoff,
-its change since the last cutoff, the revision of the forecast for the
-same target, the growth of the nowcasts and of the reports known at the
-cutoff, the error-based probability~\eqref{eq:decline-probability} and the
-horizon. It does not predict the sign: AUC $0.47$ to $0.50$ on the
+\paragraph{A probability from the forecasts and the reports.} An online
+logistic regression (per disease, pooled over the 10 states and the
+horizons, refitted weekly on the rows labelled at delay 1) of
+$\ind\{y_t<b_t^{.5}\}$ on the base's projected growth, its change since the
+last cutoff, the revision of the forecast, the growth of the nowcasts and
+of the reports, the error-based probability~\eqref{eq:decline-probability}
+and the horizon does not predict the sign: AUC $0.47$ to $0.50$ on the
 evaluation weeks (error-based probability $0.59$ for COVID, $0.46$ for flu;
-the true phase $0.68$ and $0.63$), with Brier scores worse than a constant
-$\frac12$. Around the peaks the share of rows with the base too high jumps
-from about $0.1$ before the peak to $0.7$ (flu) and $0.8$ (COVID) two weeks
-after it, while every such probability stays almost flat. The turn is
-neither in the base's own trend, which the base would have used, nor in
-the reports known at the cutoff, which arrive a week late; a real-time
-phase needs data that lead the hospitalizations
-(Section~\ref{sec:results-phase-outside};
-\path{agent/scripts/bias_sign_probability.R}).
+the true phase $0.68$ and $0.63$). Around the peaks the share of rows with
+the base too high jumps from about $0.1$ to $0.7$ (flu) and $0.8$ (COVID)
+two weeks after the peak, while these probabilities stay almost flat
+(\path{agent/scripts/bias_sign_probability.R}). The bias GAM of
+Section~\ref{sec:bias-probability-model} adds the time of year, the
+holidays and the state (Section~\ref{sec:results-phase-outside}).
 
 \paragraph{Polar MultiQT: the angle does not turn.} At
 $\eta_\varphi=0.3$, \texttt{polar} loses less than Fixed MultiQT
 ($+5.2\%$ against $+6.3\%$, CE $-10\%$ against $-5\%$), but Leaky MultiQT
 reaches the same calibration at less loss, and after peaks the angle
-changes almost nothing ($+4.8\%$ against $+5.1\%$). In the experiments
-before it entered the workflow (\path{polar_tracker.R} and
-\path{polar_tracker_angle.R} in \path{agent/scripts/}), faster angles cost
+changes almost nothing ($+4.8\%$ against $+5.1\%$). Faster angles cost
 loss ($+8.9\%$ at $\eta_\varphi=1$, $+22.9\%$ at 3) and one angle per level
-changed nothing, as~\eqref{eq:polar-effective-rate} says. The share of
-cases with a turned angle ($\cos\varphi<0$, delay 0) is flat over the weeks
-around the peak (COVID about $7\%$, flu $0\%$): the angle turns in a few
-cases and stays turned, a shrinkage of the correction like the mirror of
-the sign-flip experts, not a switch. It learns only from coverage errors
-that arrive $h+1$ weeks late, at delay 0 from first reports that are too
-low, and near $0^\circ$ the factor $\sin\varphi_t$ keeps its first steps
-small: as for the decline probability, the turn has to come from outside
-the feedback.
+changed nothing (\path{agent/scripts/polar_tracker*.R}). The share of cases
+with a turned angle ($\cos\varphi<0$, delay 0) is flat around the peaks
+(COVID about $7\%$, flu $0\%$): a shrinkage like the mirror's, not a
+switch. Learning from coverage errors $h+1$ weeks late, with first steps
+damped by $\sin\varphi_t$ near $0^\circ$, the angle cannot find the turn; it has to
+come from outside the feedback.
 
 \emph{Plots.} \path{multiqt_feedback_bars.pdf}, groups ``Sign-flip
 experts'' and ``Two-phase trackers'' (pooled: pp.~1 and 7); the forecasts
-on pages 7 and 8 of each location's nine in
+on pages 7 and 8 of each location in
 \path{multiqt_method_forecasts/}; the weights of the sign-flip experts on
 the third page of each location in \path{multiqt_weight_timelines/}.
 
@@ -3752,7 +3329,9 @@ rise}: the counts grow by about $17\%$ a week over the 4 weeks before a
 peak and fall by about $11\%$ a week over the 4 weeks after it; 8 weeks
 before and after the peak they are still at $37\%$ and $50\%$ of it. They
 stay above half the peak for 12 weeks, 4 before the peak week and 7 after
-it. The base is too low on the rise
+it. This holds for the two winter waves (up $18\%$ and $22\%$ a week, down
+$7\%$ and $10\%$, 2024/25 and 2025/26); the summer wave of 2025 was about
+symmetric (up $13\%$, down $16\%$). The base is too low on the rise
 ($-0.15$) and about as much too high after the peak ($+0.14$ in weeks 1
 to 4, $+0.08$ in weeks 5 to 8): on average its bias is close to a mirror
 image around the peak, and over the evaluation it almost cancels
@@ -3765,7 +3344,12 @@ peak 8 weeks before it, the counts grow by about $26\%$ a week over the
 last 4 weeks, and they stay above half the peak for only 5 weeks. Near the
 peak they fall about as fast as they rose ($33\%$ of the peak 4 weeks
 after it, $39\%$ 4 weeks before), but then more slowly: 8 weeks after the
-peak they are still at $16\%$ of it. The base is far too low and too
+peak they are still at $16\%$ of it. This mean mixes two shapes. In
+2025/26, when 9 of the 10 states peaked at Christmas or New Year, flu rose
+by $53\%$ a week over the 4 weeks before the peak and fell by $27\%$ over
+the 4 after, with $20\%$ of the peak left 8 weeks later; in 2024/25
+(February peaks) it rose by $14\%$ and fell by $21\%$, with a broad top
+(8 weeks above half the peak) and $12\%$ left. The base is far too low and too
 narrow on the rise (bias $-0.30$, at the peak $-0.36$, the week before
 $-0.39$; dispersion $-0.18$): no autoregressive forecaster extrapolates a
 growth of a quarter a week that ends abruptly. After the peak it is too
@@ -3864,43 +3448,64 @@ weights may have changed during the evaluation period. Our own
 \texttt{windowed\_seasonal} base (script 00) is the plain flu and COVID
 model of this code, with the same flu augmentation.
 \item \textbf{Possible reasons} (from the literature on the two diseases;
-not tested here). Influenza has a strong seasonal driver: low absolute
-humidity marks the onset of the winter epidemics in the United
-States~\cite{shaman2010}, and the winter holidays, through school
-closures, lower transmission for a while and delay the
-peak~\cite{ewing2017}. Facing strains to which the population has
-little immunity, the epidemic grows fast and ends as the susceptibles
-are used up, the standard picture of a sharp peak. A slow tail can come
+not tested here, except for the two checks named). In the SIR model a wave
+that starts with an effective reproduction number near 1 is low, broad and
+symmetric; a larger one gives a sharper wave that falls more slowly than it
+rises~\cite{fowler2015} (a simulation confirms both,
+\path{agent/scripts/sir_shape_check.R}). The flu seasons with holiday peaks
+have this sharp shape; COVID's winter waves are broad but still fall slowly,
+so immunity alone does not set the shapes. Influenza has a strong seasonal
+driver: low absolute humidity marks the onset of the winter epidemics in
+the United States~\cite{shaman2010}, and the winter holidays, through
+school closures, lower transmission for a while and delay the
+peak~\cite{ewing2017}. Holiday peaks are not followed by a faster fall,
+though: with the longer history (2023/24 against the last HHS reports), the
+17 holiday peaks of 2023/24 and 2025/26 fell by $21\%$ a week over the 4
+weeks after the peak, as did the 13 others (in 2023/24 by $16\%$).
+The two holiday seasons share a steep rise ($31\%$ and $53\%$ a week,
+February peaks $14\%$) and a long tail ($32\%$ and $20\%$ of the peak 8
+weeks later, February peaks $12\%$; \path{agent/scripts/flu_holiday_decline.R}).
+Holidays and seasons coincide, so the holidays cannot be told apart from
+the strains of the season. A slow tail can also come
 from types or subtypes that peak at different times: in temperate
 countries of the Northern hemisphere the influenza A peak preceded the B
 peak in $43\%$ of the seasons and coincided with it in
-$40\%$~\cite{caini2016}. COVID's waves come twice a year: models fitted to
-the US states need waning immunity after infection to produce them,
-with the seasonal forcing shaping their timing and size~\cite{rubin2026},
-and variants that evade immunity change the size of the endemic
-waves~\cite{otto2024}; such waves rise slowly, and ours fall even more
-slowly (Table~\ref{tab:flu-covid}). That forecasts are least accurate at turning points is
+$40\%$~\cite{caini2016}. COVID's waves come twice a year: in the US states
+their periodicity follows the winter temperatures, but seasonal forcing
+alone cannot produce two waves a year, while a model with waning immunity
+after infection can~\cite{rubin2026}; variants that evade immunity raise
+the endemic burden~\cite{otto2024}. That forecasts are least accurate at turning points is
 documented for the hub forecasts~\cite{mathis2024}.
 \end{itemize}
 \emph{Plot.} \path{flu_covid_peaks.pdf} (script 01, section 8): the wave
 shapes, and the base's bias and dispersion by week relative to the nearest
 peak, one thin line per wave (winter or summer).
 
+\emph{Formulas of the plot.} The rows are those of the cases of the 10
+pooled states at the horizons $-1$ to $3$: the base, filled rounds included,
+tuning and evaluation weeks with a valid latest count. $\mathcal T(w)$
+collects those whose target week lies $w$ weeks from its nearest peak, as in
+Section~\ref{sec:score-stationarity} but over all these horizons and without
+the condition on the scores. The middle and right panels draw
+$\mathrm{Bias}(\mathcal T(w))$ and $\mathrm{Disp}(\mathcal T(w))$
+of~\eqref{eq:evaluation-bias} with $q_t^\alpha=b_t^\alpha$, for
+$w=-8,\ldots,8$ (positive: too high, too wide); the left panel draws the
+wave shape, the mean of $y^\star(D+7w)/y^\star(D)$ over the pooled peaks
+with peak date $D$. The thin lines repeat each for the peaks of one wave,
+the winter (October to March) or the summer (April to September) of the
+peak.
+
 \subsection{Bias and phase probabilities}
 \label{sec:results-phase-outside}
 The models of Section~\ref{sec:phase-predictors} were chosen on 22 and 23
-November in experiments in \path{agent/} (\path{agent/scripts/final_shared_gam/}
-and \path{agent/scripts/growth_nssp/}, reports in
+November on the evaluation periods of both bases (reports
 \path{agent/outputs/final_shared_gam/report.md} and
-\path{agent/outputs/growth_nssp/report.md}) on the evaluation periods of
-both bases. Everything in this subsection is therefore \emph{development
-evidence} from inspected seasons (one evaluation season for the CMU base,
-two for the longer history), not a test on new seasons; the six feedback
-designs share those seasons and states and are not independent
-replications. The workflow run of 24 November (scripts 05, 04 and 06)
-reproduces the experiments exactly: the same bias and phase probabilities
-(largest difference 0), fallback decisions and COVID lead choices, and the
-same tracker scores ($5\cdot10^{-15}$ relative;
+\path{agent/outputs/growth_nssp/report.md}): this subsection is
+\emph{development evidence} from inspected seasons (one for the CMU base,
+two for the longer history), not a test on new seasons, and the six
+designs share those seasons and states. The workflow run of 24 November
+reproduces the experiments exactly (probabilities, fallbacks and lead
+choices identical, tracker scores to $5\cdot10^{-15}$;
 \path{agent/outputs/production_phase/checks.csv}).
 
 \paragraph{How the specifications were chosen.}
@@ -4007,18 +3612,17 @@ gap is in recognizing the turn, not in the tracker, and the flu gain up to the
 peak ($-13.6\%$ CMU, $-9.9\%$ longer history) is close to the true phases'.
 A lower quantile loss of a tracker does not by itself show that its phase
 probabilities classify the phases better.
-\item \textbf{Corrected labels} change the overall loss of the two methods by at
-most $0.33$ points and lower their calibration error at delay 0 in 7 of the 8
-cells (CMU COVID: \texttt{phase\_angle} $+10\%$ becomes $-5\%$,
-\texttt{phase\_hidden} $+31\%$ becomes $-4\%$; CMU flu \texttt{phase\_hidden}
-unchanged at $-31\%$); after the peaks they cost up to $3.2$ points at delay 0
-(\texttt{phase\_hidden}, CMU COVID) and almost nothing in the re-run.
+\item \textbf{Corrected labels}: Section~\ref{sec:results-corrected-labels}, last bullet.
 \end{itemize}
 \emph{Plots.} The group ``Bias and phase probabilities'' of
-\path{multiqt_feedback_bars.pdf} and \path{multiqt_evaluation_tree.pdf}
-(script 06; the true phases hatched) and of the trade-off and forecast pages
-of script 04; the probabilities, records, lead choices and predictive scores
-in \path{<output_dir>/data/phase_probabilities.rds}, the fitted models at the
+\path{multiqt_feedback_bars.pdf} (with five of the controls below their
+method) and \path{multiqt_evaluation_tree.pdf} (script 06; the true phases
+hatched) and of the trade-off and forecast pages of script 04; the
+controls on the forecast pages ``Angle + slow offset: controls'' and
+``Hidden-phase model: controls'', the probabilities and contributions on
+the last two weight pages of each state; the probabilities, records, lead
+choices and predictive scores in
+\path{<output_dir>/data/phase_probabilities.rds}, the fitted models at the
 season ends in \path{phase_probability_models.rds}.
 
 \subsection{Longer history: the \texttt{windowed\_seasonal} base}
@@ -4051,7 +3655,7 @@ Own \texttt{windowed\_seasonal} & 0.181 & 0.502 & 0.066 & 0.111\\
 \end{center}
 \refstepcounter{table}\label{tab:longer-history-bases}
 \begin{center}\small Table \thetable: The two bases on their common target
-weeks (June 2025 to September 2026), the 10 largest states without Florida,
+weeks (June 2025 to September 2026), the 10 pooled states,
 horizons $0$ to $3$.
 \end{center}
 
@@ -4123,9 +3727,8 @@ $-72\%$ calibration error); for COVID \texttt{phase\_angle} gains $3.2\%$, while
 with CMU's base it loses $0.6\%$ (Section~\ref{sec:results-phase-outside},
 ``In the workflow'').
 \end{itemize}
-What two winters make possible: a seasonal timing prior and a seasonal
-centre (Section~\ref{sec:open-issues}) need earlier seasons to learn
-from, and the carried flu corrections suggest that such a profile exists
+A seasonal centre (Section~\ref{sec:open-issues}) needs earlier seasons to
+learn from; the carried flu corrections suggest that such a profile exists
 for flu but not for COVID.
 
 \emph{Plots.} The bar plot and the tree (pooled: pp.~1 and 7) and the
@@ -4162,7 +3765,7 @@ Flu   & 10 pooled    & 5.1  & 3.1    & 10.2   & 0.7    & $-0.3$ & 1.2    & 1.6  
 \refstepcounter{table}\label{tab:results-locations}
 \begin{center}\small Table \thetable: Overall loss change versus the base
 (\%) by location, mean over the three feedback designs (pooled: the 10
-largest states without Florida).
+pooled states).
 \end{center}
 
 \begin{itemize}[leftmargin=*,itemsep=3pt]
@@ -4310,35 +3913,36 @@ Isaac Gibbs and Emmanuel J. Cand\`es.
 \emph{Adaptive Conformal Inference Under Distribution Shift}.
 Advances in Neural Information Processing Systems 34, 2021.
 
-\bibitem{agaci}
-Margaux Zaffran, Olivier F\'eron, Yannig Goude, Julie Josse, and Aymeric
-Dieuleveut.
-\emph{Adaptive Conformal Predictions for Time Series}.
-Proceedings of the 39th International Conference on Machine Learning,
-PMLR 162, 2022.
-\href{https://proceedings.mlr.press/v162/zaffran22a.html}{PMLR}.
-
+% Cited only in the commented-out paragraphs of sec:quantile-stability.
+% \bibitem{agaci}
+% Margaux Zaffran, Olivier F\'eron, Yannig Goude, Julie Josse, and Aymeric
+% Dieuleveut.
+% \emph{Adaptive Conformal Predictions for Time Series}.
+% Proceedings of the 39th International Conference on Machine Learning,
+% PMLR 162, 2022.
+% \href{https://proceedings.mlr.press/v162/zaffran22a.html}{PMLR}.
 \bibitem{kushner-yin}
 Harold J. Kushner and G. George Yin.
 \emph{Stochastic Approximation and Recursive Algorithms and Applications},
 2nd edition. Springer, 2003.
 
-\bibitem{dieuleveut}
-Aymeric Dieuleveut, Alain Durmus, and Francis Bach.
-\emph{Bridging the Gap between Constant Step Size Stochastic Gradient
-Descent and Markov Chains}.
-The Annals of Statistics 48(3):1348--1382, 2020.
-
-\bibitem{widrow-lms}
-Bernard Widrow, John M. McCool, Michael G. Larimore, and C. Richard Johnson.
-\emph{Stationary and Nonstationary Learning Characteristics of the LMS
-Adaptive Filter}.
-Proceedings of the IEEE 64(8):1151--1162, 1976.
-
-\bibitem{benveniste}
-Albert Benveniste, Michel M\'etivier, and Pierre Priouret.
-\emph{Adaptive Algorithms and Stochastic Approximations}. Springer, 1990.
-
+% Cited only in the commented-out paragraphs of sec:quantile-stability.
+% \bibitem{dieuleveut}
+% Aymeric Dieuleveut, Alain Durmus, and Francis Bach.
+% \emph{Bridging the Gap between Constant Step Size Stochastic Gradient
+% Descent and Markov Chains}.
+% The Annals of Statistics 48(3):1348--1382, 2020.
+% Cited only in the commented-out paragraphs of sec:quantile-stability.
+% \bibitem{widrow-lms}
+% Bernard Widrow, John M. McCool, Michael G. Larimore, and C. Richard Johnson.
+% \emph{Stationary and Nonstationary Learning Characteristics of the LMS
+% Adaptive Filter}.
+% Proceedings of the IEEE 64(8):1151--1162, 1976.
+% 
+% % Cited only in the commented-out paragraphs of sec:quantile-stability.
+% % \bibitem{benveniste}
+% % Albert Benveniste, Michel M\'etivier, and Pierre Priouret.
+% % \emph{Adaptive Algorithms and Stochastic Approximations}. Springer, 1990.
 \bibitem{lei-conformal}
 Jing Lei, Max G'Sell, Alessandro Rinaldo, Ryan J. Tibshirani, and Larry
 Wasserman.
@@ -4376,11 +3980,11 @@ A. Philip Dawid.
 Statistical Theory: The Prequential Approach}.
 Journal of the Royal Statistical Society, Series A 147(2):278--292, 1984.
 
-\bibitem{christoffersen}
-Peter F. Christoffersen.
-\emph{Evaluating Interval Forecasts}.
-International Economic Review 39(4):841--862, 1998.
-
+% Cited only in the commented-out paragraphs of sec:quantile-stability.
+% \bibitem{christoffersen}
+% Peter F. Christoffersen.
+% \emph{Evaluating Interval Forecasts}.
+% International Economic Review 39(4):841--862, 1998.
 \bibitem{caviar}
 Robert F. Engle and Simone Manganelli.
 \emph{CAViaR: Conditional Autoregressive Value at Risk by Regression Quantiles}.
@@ -4464,6 +4068,12 @@ Proceedings of the 20th ACM SIGKDD International Conference on Knowledge
 Discovery and Data Mining, 2014.
 \href{https://dl.acm.org/doi/10.1145/2623330.2623634}{ACM}.
 
+\bibitem{fowler2015}
+A. C. Fowler and T. D\'eirdre Hollingsworth.
+\emph{Simple Approximations for Epidemics with Exponential and Fixed
+Infectious Periods}.
+Bulletin of Mathematical Biology 77:1539--1555, 2015.
+
 \bibitem{shaman2010}
 Jeffrey Shaman, Virginia E. Pitzer, C\'ecile Viboud, Bryan T. Grenfell
 and Marc Lipsitch.
@@ -4501,35 +4111,17 @@ Sarabeth M. Mathis, Alexander E. Webber, Tom\'as M. Le\'on et al.
 Hospitalizations}.
 Nature Communications 15:6289, 2024.
 
-\bibitem{gibbs-cherian-candes}
-Isaac Gibbs, John J. Cherian and Emmanuel J. Cand\`es.
-\emph{Conformal Prediction with Conditional Guarantees}.
-Journal of the Royal Statistical Society Series B 87(4):1100--1126, 2025.
-
-\bibitem{bastani2022}
-Osbert Bastani, Varun Gupta, Christopher Jung, Georgy Noarov, Ramya
-Ramalingam and Aaron Roth.
-\emph{Practical Adversarial Multivalid Conformal Prediction}.
-Advances in Neural Information Processing Systems 35, 2022.
-
-\bibitem{cawley-selection}
-Gavin C. Cawley and Nicola L. C. Talbot.
-\emph{On Over-fitting in Model Selection and Subsequent Selection Bias
-in Performance Evaluation}.
-Journal of Machine Learning Research 11:2079--2107, 2010.
-\href{https://jmlr.org/papers/v11/cawley10a.html}{JMLR}.
-
-\bibitem{friedman-glmnet}
-Jerome Friedman, Trevor Hastie and Rob Tibshirani.
-\emph{Regularization Paths for Generalized Linear Models via Coordinate Descent}.
-Journal of Statistical Software 33(1):1--22, 2010.
-\href{https://www.jstatsoft.org/article/view/v033i01}{JSS}.
-
-\bibitem{wood-gam-selection}
-Simon N. Wood.
-\emph{Generalized Additive Model Selection}.
-\texttt{mgcv} documentation, accessed 20 November 2026.
-\href{https://stat.ethz.ch/R-manual/R-patched/library/mgcv/html/gam.selection.html}{R documentation}.
+% Cited only in the commented-out Proposition (phase-weighted coverage), 2 December 2026.
+% \bibitem{gibbs-cherian-candes}
+% Isaac Gibbs, John J. Cherian and Emmanuel J. Cand\`es.
+% \emph{Conformal Prediction with Conditional Guarantees}.
+% Journal of the Royal Statistical Society Series B 87(4):1100--1126, 2025.
+%
+% \bibitem{bastani2022}
+% Osbert Bastani, Varun Gupta, Christopher Jung, Georgy Noarov, Ramya
+% Ramalingam and Aaron Roth.
+% \emph{Practical Adversarial Multivalid Conformal Prediction}.
+% Advances in Neural Information Processing Systems 35, 2022.
 
 \end{thebibliography}
 

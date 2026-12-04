@@ -57,7 +57,7 @@ multiqt_settings <- function() {
   # COVID after-peak windows of September 2025 peaks miss some weeks.
   weeks_before_peak = 8L,           # before = weeks -7..0: 8 weeks, including the peak week.
   weeks_after_peak = 8L,            # after = weeks 1..8: 8 weeks.
-  # Phase probabilities of phase_angle, phase_hidden and the angle controls: R/05's file of this
+  # Phase probabilities of phase_angle, phase_gam and their controls: R/05's file of this
   # base, or another complete file of the same structure (MULTIQT_PHASE_PROBABILITIES, e.g. a
   # candidate of agent/outputs/phase_probability_regularization/); phase_inputs() records its
   # path and checksum in every case, so a changed source changes R/04's cache keys.
@@ -346,13 +346,15 @@ get_case <- function(prepared, disease, location, horizon, feedback_delay = 0L,
   case$phase <- phase_inputs(case)
   case
 }
-# Phase inputs of a case (phase_angle, phase_hidden; R/05_phase_probabilities.R), or NULL for
+# Phase inputs of a case (phase_angle, phase_gam; R/05_phase_probabilities.R), or NULL for
 # locations without them: p_bias, per row the probability that the report falls below the base
-# median (known at the row's cutoff); P, per row the hidden-phase probabilities (rise, overshoot,
-# tail) of its target week at its cutoff; W[s, t, ], the probabilities of row s's target week as
-# known at the cutoff of issue week t (updated once reported; the weights when row s is learned
-# at week t). The file is read once per session.
-# source, md5: the file read (multiqt_settings()$phase_probabilities) and its checksum.
+# median (known at the row's cutoff); per phase model (phase_models: gam) P, per row the
+# probabilities of rise, overshoot and tail of its target week at its cutoff, and W[s, t, ], the
+# probabilities of row s's target week as known at the cutoff of issue week t (the weights when
+# row s is learned at week t). Missing pairs: 1/3; each component floored at .005. The file is
+# read once per session. source, md5: the file read (multiqt_settings()$phase_probabilities) and
+# its checksum.
+phase_models <- c(gam = "phase_gam")
 phase_cache <- new.env()
 phase_inputs <- function(case) {
   file <- multiqt_settings()$phase_probabilities
@@ -361,25 +363,28 @@ phase_inputs <- function(case) {
   if (!identical(phase_cache$stamp, stamp)) {
     x <- readRDS(file)
     phase_cache$bias <- split(x$bias, paste(x$bias$disease, x$bias$location, x$bias$horizon))
-    phase_cache$hidden <- split(x$hidden, paste(x$hidden$disease, x$hidden$location))
+    phase_cache$phases <- if (is.null(x$phases)) list() else split(x$phases,
+      paste(x$phases$disease, x$phases$location, x$phases$model))  # Older file: no phases.
     phase_cache$md5 <- unname(tools::md5sum(file))
     phase_cache$stamp <- stamp
   }
   bias <- phase_cache$bias[[paste(case$disease, case$location, case$horizon)]]
-  hidden <- phase_cache$hidden[[paste(case$disease, case$location)]]
-  if (is.null(bias) || is.null(hidden)) return(NULL)
+  tables <- lapply(names(phase_models), function(model)
+    phase_cache$phases[[paste(case$disease, case$location, model)]])
+  if (is.null(bias) || any(vapply(tables, is.null, TRUE))) return(NULL)
   n <- nrow(case$base)
   stopifnot(nrow(bias) == n)
   classes <- c("rise", "over", "tail")
-  lookup <- function(cutoff, week) {
-    i <- match(paste(cutoff, week), paste(hidden$cutoff, hidden$week))
-    out <- as.matrix(hidden[i, classes]); out[is.na(i), ] <- 1 / 3
+  lookup <- function(table, cutoff, week) {
+    i <- match(paste(cutoff, week), paste(table$cutoff, table$week))
+    out <- as.matrix(table[i, classes]); out[is.na(i), ] <- 1 / 3
     pmin(pmax(out, .005), 1)
   }
   pairs <- expand.grid(s = seq_len(n), t = seq_len(n))
   list(p_bias = bias$p_bias[order(bias$row)],
-    P = lookup(case$as_of, case$target_date),
-    W = array(lookup(case$as_of[pairs$t], case$target_date[pairs$s]), c(n, n, 3)),
+    P = setNames(lapply(tables, lookup, case$as_of, case$target_date), names(phase_models)),
+    W = setNames(lapply(tables, function(table) array(lookup(table, case$as_of[pairs$t],
+      case$target_date[pairs$s]), c(n, n, 3))), names(phase_models)),
     source = file, md5 = phase_cache$md5)
 }
 # Label of a feedback design.
@@ -494,11 +499,14 @@ case_as_of <- function(case, week, frozen_s0 = NULL, frozen_loss_scale = NULL) {
   # Phase inputs: the re-run learns every row with its phase probabilities as known at this
   # week's cutoff.
   if (!is.null(case$phase)) {
-    W <- case$phase$W[rows, rows, , drop = FALSE]
-    for (w in rows) W[, w, ] <- case$phase$W[rows, week, ]
+    replay_W <- function(W_all) {
+      W <- W_all[rows, rows, , drop = FALSE]
+      for (w in rows) W[, w, ] <- W_all[rows, week, ]
+      W
+    }
     case$phase <- list(p_bias = case$phase$p_bias[rows],
-      P = case$phase$P[rows, , drop = FALSE], W = W, source = case$phase$source,
-      md5 = case$phase$md5)
+      P = lapply(case$phase$P, function(P) P[rows, , drop = FALSE]),
+      W = lapply(case$phase$W, replay_W), source = case$phase$source, md5 = case$phase$md5)
   }
   case$feedback_observed <- own$observed
   case$feedback_samples <- samples
@@ -1511,15 +1519,15 @@ polar_multiqt <- function(base, feedback, feedback_by_week, alpha, eta, unit, an
   q
 }
 
-# Phase-weighted MultiQT (phase_angle, phase_hidden; notes, "One family" and Proposition
+# Phase-weighted MultiQT (phase_angle, phase_gam; notes, "One family" and Proposition
 # "Phase-weighted coverage"): per level the correction sum_j (P_t V)_j z_j of states z_j,
 # issued as b_t + sigma_t * correction (isoreg; the states are not projected); P (n x K): the
 # phase probabilities of each row known at its cutoff; V (K x J) maps the states to the
 # phases; rate (J): their rate factors. A report on row s learned at issue week t moves z_j by
 # eta_t rate_j (W_ts V)_j (alpha - covered), W_ts = weights(t, s) the phase probabilities of
 # row s as known then. phase_angle: P = (1 - p, p), V = (shared, flip) = (1 1; 1 -1): a slow
-# per-level offset and one correction whose sign follows 1 - 2p. phase_hidden: three free
-# phases, V = I.
+# per-level offset and one correction whose sign follows 1 - 2p. phase_gam: three free phases,
+# V = I.
 # diagnostics = TRUE: also the issued components (angle-controls diagnostics, 20 Nov 2026),
 # in the units of base: states [week x state x level], the states Z as issued at each week
 # (after that week's updates; 0 in the warmup); multiplier [week x state], (P_t V)_j; sigma,
@@ -1850,7 +1858,9 @@ parameter_source <- c(studentized_zero = "studentized", median_constant_zero = "
 flip_methods <- c("power_flip", "level_flip", "width_flip")
 phase_methods <- c("phase_power", "phase_oracle")
 # Bias and phase probabilities (R/05_phase_probabilities.R; the models of 23 November 2026).
-outside_methods <- c("phase_angle", "phase_hidden")
+# Since 3 December 2026 the phase probabilities of phase_gam (two logistic GAMs) replace those
+# of the hidden semi-Markov model (phase_hidden).
+outside_methods <- c("phase_angle", "phase_gam")
 # Controls of phase_angle (20 November 2026; diagnostic, not in method_groups, so neither in
 # 06's tree nor in 04's trade-off pages; their page: diagnostic_groups): one power-scale
 # offset at a multiple of phase_angle's rate (angle_control_rates; .1 = p fixed at 1/2: the
@@ -1860,18 +1870,15 @@ outside_methods <- c("phase_angle", "phase_hidden")
 # phase inputs as phase_angle; each learns from its own issued forecasts.
 angle_controls <- c("angle_slow_only", "angle_rate_025", "angle_rate_05", "angle_rate_1",
   "angle_abs", "angle_rate_only")
-# Controls of phase_hidden (22 November 2026; diagnostic like angle_controls): equal
+# Control of the three-phase methods (22 November 2026; diagnostic like angle_controls): equal
 # probabilities (1/3, 1/3, 1/3) at issuance and learning (no phase information; from zero
-# states it is one tracker at a third of the rate), and phase_hidden learning each report with
-# the probabilities P_s its row was issued with instead of W_{s,t}, those of its target week
-# as known at the learning cutoff (no revised assignments; also in re-runs). Same base, power
-# scale, adaptive rate, warmup, projection and feedback as phase_hidden; each learns from its
-# own issued forecasts. The phases of the hidden-phase model, in the order of R/05's columns
-# rise, over, tail.
-hidden_controls <- c("hidden_uniform", "hidden_issued_weights")
+# states it is one tracker at a third of the rate). Same base, power scale, adaptive rate, warmup,
+# projection and feedback as phase_gam. The three phases, in the order of R/05's
+# columns rise, over, tail.
+hidden_controls <- "hidden_uniform"
 hidden_phases <- c("rise", "overshoot", "tail")
 # The true three phases (23 November 2026; a hindsight benchmark like phase_oracle, drawn as a
-# reference and never ranked in 06): phase_hidden issued and learned with the phase of each
+# reference and never ranked in 06): the three-phase tracker issued and learned with the phase of each
 # row's target week relative to the nearest peak of the latest counts instead of the
 # hidden-phase model's probabilities. Needs no phase inputs (every location).
 hindsight_hidden <- "hidden_oracle"
@@ -1943,17 +1950,17 @@ method_groups <- Filter(function(group) length(setdiff(group, c("original", "fix
 # light (slow) to dark (1x), no reversals solid vermillion, rate only dot-dashed green.
 diagnostic_groups <- list("Angle + slow offset: controls" = intersect(c("original",
   "phase_angle", angle_controls), active_methods),
-  "Hidden-phase model: controls" = intersect(c("original", "phase_hidden", hidden_controls),
+  "Three phases: controls" = intersect(c("original", phase_models, hidden_controls),
     active_methods))
-# Hidden-phase controls: equal probabilities dashed turquoise, issued weights dot-dashed
-# magenta (both far from every other method's colour).
+# Three-phase control: equal probabilities dashed turquoise (far from every other method's
+# colour); phase_gam violet.
 diagnostic_colours <- c(phase_angle = "#E69F00", angle_slow_only = "#9ECAE1",
   angle_rate_025 = "#4292C6", angle_rate_05 = "#2171B5", angle_rate_1 = "#08306B",
-  angle_abs = "#D55E00", angle_rate_only = "#009E73", phase_hidden = "#7815C4",
-  hidden_uniform = "#00CED1", hidden_issued_weights = "#E7298A")
+  angle_abs = "#D55E00", angle_rate_only = "#009E73",
+  phase_gam = "#7815C4", hidden_uniform = "#00CED1")
 diagnostic_line_types <- c(phase_angle = 1, angle_slow_only = 2, angle_rate_025 = 2,
-  angle_rate_05 = 2, angle_rate_1 = 2, angle_abs = 1, angle_rate_only = 4, phase_hidden = 1,
-  hidden_uniform = 2, hidden_issued_weights = 4)
+  angle_rate_05 = 2, angle_rate_1 = 2, angle_abs = 1, angle_rate_only = 4,
+  phase_gam = 1, hidden_uniform = 2)
 # Short method names without settings (06's tree; 04's labels add the tuned values).
 method_short_labels <- c(original = "Base", fixed = "Fixed MultiQT", leaky = "Leaky MultiQT",
   fixed_log = "Fixed MultiQT (log1p tracker)", leaky_log = "Leaky MultiQT (log1p tracker)",
@@ -1966,7 +1973,7 @@ method_short_labels <- c(original = "Base", fixed = "Fixed MultiQT", leaky = "Le
   width_flip = "Sign-flip experts: half the base IQR",
   phase_power = "Two-phase power scale (decline probability)",
   phase_angle = "Angle + slow offset (bias probability)",
-  phase_hidden = "Hidden-phase model (three phases, outside data)",
+  phase_gam = "Three phases: phase GAM",
   phase_oracle = "Two-phase power scale (phase in hindsight)",
   hidden_oracle = "Three phases (phase in hindsight)",
   angle_slow_only = "Power MultiQT (0.1x rate; slow only)",
@@ -1974,8 +1981,7 @@ method_short_labels <- c(original = "Base", fixed = "Fixed MultiQT", leaky = "Le
   angle_rate_1 = "Power MultiQT (1x rate)",
   angle_abs = "Angle magnitude + slow offset (no reversals)",
   angle_rate_only = "Power MultiQT (probability-dependent rate only)",
-  hidden_uniform = "Hidden phases, equal probabilities (one tracker at rate/3)",
-  hidden_issued_weights = "Hidden-phase model, learned with issued probabilities",
+  hidden_uniform = "Three phases, equal probabilities (one tracker at rate/3)",
   uniform = "Rate grid: equal", weighted = "Rate grid: learned, no sharing",
   weighted_common = "Rate grid: learned, common weights",
   shared = "Rate grid: learned + sharing",
@@ -2020,7 +2026,7 @@ group_palettes <- list("Single trackers" = "Blues 3", "Log1p tracker" = "Earth",
   "Studentized full base" = "BluGrn", "Power scale" = "Peach",
   "Spread scale" = "Purp", "Leak chosen online" = "Reds 3", "Sign-flip experts" = "Magenta",
   "Two-phase trackers" = "Dark Mint",
-  "Bias and phase probabilities" = c(phase_angle = "#E69F00", phase_hidden = "#7815C4",
+  "Bias and phase probabilities" = c(phase_angle = "#E69F00", phase_gam = "#7815C4",
     hidden_oracle = "#C9A0F0"))
 home_group <- local({
   home <- character()
@@ -2387,10 +2393,11 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
   # Bias and phase probabilities (R/05_phase_probabilities.R; notes, "The angle from a phase
   # probability", "Bias and phase probabilities"), on the power scale at the
   # adaptive rate of phase_power: phase_angle, the angle with the probability that the base is
-  # too high plus a slow per-level offset (phase_slow); phase_hidden, three free phases with the
-  # hidden-phase model's probabilities, learned with the probabilities as known when each
-  # report arrives. Locations without phase inputs (outside the pooled locations): NA.
-  # phase_angle, phase_hidden and their controls (angle_controls, hidden_controls) also return
+  # too high plus a slow per-level offset (phase_slow); phase_gam, three free phases with the
+  # probabilities of the phase GAM, learned with the probabilities as known when each report
+  # arrives. Locations without phase inputs (outside the
+  # pooled locations): NA.
+  # phase_angle, phase_gam and their controls (angle_controls, hidden_controls) also return
   # their issued components (diagnostics, in counts / count_scale like the forecasts, with the
   # probabilities, p_t or P_t, and the probability source); without phase inputs: NA forecasts
   # and diagnostics marked unavailable.
@@ -2422,7 +2429,7 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
       outside(P2, function(t, s) P2[s, ], angle, c(params$phase_slow, 1), TRUE)
     }
     if (want("phase_angle")) run_angle("phase_angle", angle_with(ph$p_bias))
-    # The hidden-phase model and its controls (hidden_controls): three free phases (V = I,
+    # The three-phase methods and their control (hidden_controls): three free phases (V = I,
     # named hidden_phases), issued with P and learning row s at week t with weights(t, s).
     n_rows <- nrow(case$base)
     phases_V <- diag(3)
@@ -2431,16 +2438,14 @@ apply_methods <- function(case, settings, params = method_parameters(), methods 
       colnames(P) <- hidden_phases
       outside(P, weights, phases_V, rep(1, 3), TRUE, with_p = FALSE)
     }
-    # phase_hidden: issued with P_t, learned with W_{s,t} (the probabilities of row s's target
-    # week as known at the learning cutoff t).
-    if (want("phase_hidden")) run_angle("phase_hidden",
-      hidden_with(ph$P, function(t, s) ph$W[s, t, ]))
+    # phase_gam: issued with P_t, learned with W_{s,t} (the probabilities of row s's target week
+    # as known at the learning cutoff t).
+    for (model in names(phase_models)) if (want(phase_models[[model]]))
+      run_angle(phase_models[[model]], local({ m <- model
+        function() hidden_with(ph$P[[m]], function(t, s) ph$W[[m]][s, t, ])() }))
     # Equal probabilities at issuance and learning.
     if (want("hidden_uniform")) run_angle("hidden_uniform",
       hidden_with(matrix(1 / 3, n_rows, 3), function(t, s) rep(1 / 3, 3)))
-    # Learned with the issued probabilities P_s of the learned row.
-    if (want("hidden_issued_weights")) run_angle("hidden_issued_weights",
-      hidden_with(ph$P, function(t, s) ph$P[s, ]))
     # The true three phases (hidden_oracle, hindsight): rise up to and including the nearest
     # peak of the latest counts (relative week <= 0), overshoot weeks 1-4 after it, tail from
     # week 5; no nearest peak: thirds. Floored at .005 as phase_inputs() floors P and W; the
@@ -2560,7 +2565,7 @@ rerun_methods <- function(case, settings, params, methods, cache = NULL, weeks =
   last <- run_at(max(weeks))
   parts <- c("predictions", "weights", "lambda", "expert_forecasts")
   issued <- lapply(last[parts], function(part) lapply(part, blank))
-  # Diagnostics (phase_angle, phase_hidden and their controls): every per-week part from row t
+  # Diagnostics (phase_angle, phase_gam and their controls): every per-week part from row t
   # of the replay at t, as the forecasts, including the scale sigma that replay used; the
   # learning summary (replay_parts) at t: its totals over the replay at t, which learns every
   # row reported by t with the weights known at t (case_as_of()).
@@ -2655,19 +2660,19 @@ cached <- function(name, fun, ...) {
 # PHASE AND BIAS PROBABILITIES (R/05_phase_probabilities.R; notes, "Bias and phase
 # probabilities") -------------------------------------------------------------------------
 # The inputs of phase_angle (p_t, the probability that the report falls below the base median)
-# and phase_hidden (P_t^k and W_{s,t}^k, the probabilities of the phases rise, overshoot, tail),
-# computed by R/05 at every issuance cutoff of the base from what is known then, for the pooled
-# locations. Every function takes the data it uses as arguments (`pp`, the list built by R/05:
-# states, incomplete, reports, nssp, nrevss, erviss); none reads files or global data.
+# and of phase_gam (P_t^k and W_{s,t}^k, the probabilities of the phases rise, overshoot, tail), computed by R/05 at every issuance cutoff of the base from what is known then,
+# for the pooled locations. Every function takes the data it uses as arguments (`pp`, the list
+# built by R/05: states, incomplete, reports, nrevss); none reads files or global data.
 #   bias   one binomial GAM per disease and base (G0): logit p = Xlin beta + f(year_phase) +
 #          f(g1) + a_state, refitted at every cutoff on the labels known then; the label is the
 #          report as of target-week end + 11 days (COVID) or + 4 days (flu);
-#   phase  a hidden semi-Markov chain (40 rise ages, 4 overshoot weeks, 40 tail ages), reset at
-#          reporting gaps, with disease-specific transitions and observations: COVID, exit hazards
-#          from the durations of the European waves (ERVISS) and conditional-growth GAMs of the
-#          hospital and NSSP growth (O2) at the NSSP lead chosen per 13-week block from earlier
-#          blocks; flu, exit-hazard GAMs of duration and calendar on the completed episodes of the
-#          hospital reports and NREVSS, and phase-mean Gaussians of both growths at lead 0 (O1).
+#   phase  from the hospital reports known at the cutoff (3 December 2026; replaces the hidden
+#          semi-Markov model of 23 November, archived in agent/archive/hidden_phase_hmm_2026-12-03/):
+#          two logistic GAMs (rise; overshoot given after a peak) of five numbers of the reports
+#          known then (pp_gam_features()), fitted at every cutoff on the weeks of the admitted peak
+#          pairs of the pooled states and, for flu, of NREVSS (2010-2024; gam$flu_history). Same
+#          specification for both diseases. (A peak-rule model, phase_rule, was tried and dropped
+#          on 3 December: worse than the base; code in agent/archive/hidden_phase_hmm_2026-12-03/.)
 pp_classes <- c("rise", "over", "tail")
 pp_settings <- list(
   label_days = c(covid = 11, flu = 4),          # Label: report as of target-week end + days.
@@ -2678,13 +2683,12 @@ pp_settings <- list(
   bias_distinct = list(year_phase = 12, g1 = 8),
   peak = list(halfwidth = 8L, drop = .3, min_prominence = .1, smooth = 3L, min_age = 56,
     pair_age = 84),
-  D = 40L, ahead = 6L, window_weeks = 80L,
-  hazard_rule = list(min_events = 20L, min_nonevents = 20L, min_states = 3L,
-    min_span_days = 730, min_ages = 4L, min_year_phase = 12L),
-  hazard_clip = 1e-6,
-  sd_floor = .05, min_rows = 20L, min_lag_distinct = 8L, rho_prior = 50, rho_cap = .9,
-  nrevss_lag = 14, erviss_known = 182, erviss_min_weeks = 100, erviss_min_median = 5,
-  covid_variants = paste0("O2_L", 0:2), flu_variant = "O1_L0", block_weeks = 13L)
+  ahead = 6L, window_weeks = 80L, nrevss_lag = 14,
+  # phase_gam: training cuts ell = -12..6 weeks, maxima over 104 and 12 weeks, at least 8 weeks
+  # of history, d capped at +-26 weeks, at least 20 rows per class; flu also trains on NREVSS
+  # ("nrevss"; "none": the hospital reports only).
+  gam = list(ell = -12:6, level_weeks = 104L, recent_weeks = 12L, min_history = 8L,
+    d_cap = 26L, min_class = 20L, flu_history = "nrevss"))
 
 # Peaks of a weekly series x: local maxima of its centred `smooth`-week mean s that are
 # the largest value of s within `halfwidth` weeks on either side (ties: the earliest) and
@@ -2775,7 +2779,7 @@ pp_lag <- function(pp, disease, cutoff) {
   r <- pp_known_valid(pp$reports[[paste(disease, pp$states[1])]], cutoff)
   as.numeric(cutoff - max(r$target_end_date))
 }
-pp_hidden_shift <- function(pp, disease, cutoff) {
+pp_phase_shift <- function(pp, disease, cutoff) {
   lag <- as.numeric(cutoff - max(pp_known_complete_valid(pp,
     pp$reports[[paste(disease, pp$states[1])]], cutoff)$target_end_date))
   pp_revision_shift(pp, disease, cutoff, lag)
@@ -3077,13 +3081,13 @@ pp_pairs <- function(peaks, cutoff, pair_age = pp_settings$peak$pair_age) {
       ifelse(m < a + 35, "peaks too close (midpoint before week 5 after the first)", "")))
   data.frame(a, b, m, admitted = reason == "", reason)
 }
-# Labelled weeks and risk rows of the admitted pairs of one series s. Risk rows: every week of an
-# episode with its age d (1 = first week), the capped age min(d, D), the year fraction of the
-# risk week and event = 1 only in the episode's last week (the exit at the end of that week).
-pp_episode_rows <- function(s, pairs, location, D = pp_settings$D) {
+# Labelled weeks of the admitted pairs of one series s (the phases in hindsight: overshoot weeks
+# 1-4 after the first peak a, tail from week 5 to the midpoint m, rise from the week after m to
+# and including the second peak b).
+pp_episode_rows <- function(s, pairs, location) {
   pairs <- pairs[pairs$admitted, , drop = FALSE]
-  if (!nrow(pairs)) return(list(labels = NULL, risk = NULL))
-  labels <- list(); risk <- list()
+  if (!nrow(pairs)) return(list(labels = NULL))
+  labels <- list()
   for (i in seq_len(nrow(pairs))) {
     a <- pairs$a[i]; b <- pairs$b[i]; m <- pairs$m[i]
     over <- a + 7 * (1:4)
@@ -3094,15 +3098,8 @@ pp_episode_rows <- function(s, pairs, location, D = pp_settings$D) {
     labels[[i]] <- data.frame(location, pair = i, week = weeks,
       phase = factor(rep(c("over", "tail", "rise"), c(4L, length(tail), length(rise))),
         pp_classes))
-    episode <- function(w, phase) data.frame(location, pair = i, phase, week = w,
-      age = seq_along(w), age_cap = pmin(seq_along(w), D),
-      year_phase = year_phase(w), event = as.numeric(seq_along(w) == length(w)))
-    risk[[i]] <- rbind(episode(tail, "tail"), episode(rise, "rise"))
   }
-  labels <- do.call(rbind, labels)
-  k <- match(labels$week, s$target_end_date)
-  labels <- cbind(labels, s[k, c("growth", "hol_break", "hol_post")])
-  list(labels = labels, risk = do.call(rbind, risk))
+  list(labels = do.call(rbind, labels))
 }
 # An outside series (NREVSS) as known at the cutoff: the weeks at least `lag` days old with a
 # value, contiguous weekly segments.
@@ -3113,613 +3110,126 @@ pp_long_series <- function(x, cutoff, lag) {
     growth = rep(NA_real_, nrow(x)), hol_break = rep(NA_real_, nrow(x)),
     hol_post = rep(NA_real_, nrow(x)))
 }
-# The NREVSS episode risk rows at a cutoff (same episode rules), series ids "nrevss:<state>".
-pp_nrevss_risk <- function(pp, cutoff, D = pp_settings$D) {
-  risk <- list(); log <- list()
-  for (id in names(pp$nrevss)) {
+# PHASE PROBABILITIES: PHASE GAM (phase_gam) --------------------------------------------------------
+# Five numbers of a segment v cut at week n (as if n were the newest report), for a target week i
+# (index in the segment; beyond n for the weeks ahead): level = v(n) / maximum of the last
+# level_weeks (104) weeks, drop = 1 - v(n) / maximum of the last recent_weeks (12) weeks, d = weeks
+# from that 12-week maximum to the target week (capped at +-d_cap), ell = i - n (weeks the target
+# lies after the cut; -12 ... 6) and the target week's time of year zeta. pp_gam_cuts(): the two
+# maxima of every cut n = 1..m; pp_gam_features(): the numbers of the pairs (n, i), vectorized.
+pp_gam_cuts <- function(v, g = pp_settings$gam) {
+  m <- length(v)
+  list(top = vapply(seq_len(m), function(n) max(v[max(1L, n - g$level_weeks + 1L):n]), 1),
+    p = vapply(seq_len(m), function(n) {
+      r <- max(1L, n - g$recent_weeks + 1L):n
+      r[which.max(v[r])]
+    }, 1L))
+}
+pp_gam_features <- function(v, dates, cuts, n, i, g = pp_settings$gam) {
+  top <- cuts$top[n]; p <- cuts$p[n]
+  data.frame(level = ifelse(top > 0, v[n] / top, 0),
+    drop = ifelse(v[p] > 0, 1 - v[n] / v[p], 0),
+    d = pmin(pmax(i - p, -g$d_cap), g$d_cap), ell = i - n,
+    zeta = year_phase(dates[1] + 7 * (i - 1L)))
+}
+# Training rows of one series (segments, value v, labels of its admitted peak pairs): every
+# labelled week i with every ell in g$ell whose cut n = i - ell lies in the same segment, with at
+# least min_history weeks up to n.
+pp_gam_rows <- function(s, v, labels, g = pp_settings$gam) {
+  if (is.null(labels) || !nrow(labels)) return(NULL)
+  out <- list()
+  for (seg in unique(s$segment)) {
+    k <- which(s$segment == seg)
+    lab <- labels[labels$week %in% s$target_end_date[k], ]
+    if (!nrow(lab)) next
+    grid <- expand.grid(j = seq_len(nrow(lab)), ell = g$ell)
+    i <- match(lab$week, s$target_end_date[k])[grid$j]
+    n <- i - grid$ell
+    ok <- n >= g$min_history & n <= length(k)
+    if (!any(ok)) next
+    out[[length(out) + 1L]] <- cbind(pp_gam_features(v[k], s$target_end_date[k],
+      pp_gam_cuts(v[k], g), n[ok], i[ok], g), phase = as.character(lab$phase[grid$j[ok]]))
+  }
+  do.call(rbind, out)
+}
+# The two logistic GAMs: P(rise) on every row, P(overshoot | not rise) on the rows after a peak;
+# cubic regression splines (cyclic in zeta), fREML, select = TRUE. NULL (no fit) with fewer than
+# min_class rows of either class or a failed fit.
+pp_gam_fit <- function(rows, g = pp_settings$gam) {
+  form <- y ~ s(level, bs = "cr", k = 5) + s(drop, bs = "cr", k = 5) + s(d, bs = "cr", k = 8) +
+    s(ell, bs = "cr", k = 5) + s(zeta, bs = "cc", k = 6)
+  fit_one <- function(d) {
+    if (min(sum(d$y), sum(1 - d$y)) < g$min_class) return(NULL)
+    r <- capture(mgcv::bam(form, family = binomial(), data = d, method = "fREML",
+      discrete = TRUE, select = TRUE, knots = list(zeta = c(0, 1))))
+    if (is.null(r$value) || !all(is.finite(coef(r$value)))) NULL else r$value
+  }
+  rise <- fit_one(transform(rows, y = as.numeric(phase == "rise")))
+  after <- rows[rows$phase != "rise", ]
+  over <- fit_one(transform(after, y = as.numeric(phase == "over")))
+  if (is.null(rise) || is.null(over)) return(NULL)
+  list(rise = rise, over = over)
+}
+pp_gam_predict <- function(fit, x) {
+  r <- as.numeric(predict(fit$rise, x, type = "response"))
+  o <- as.numeric(predict(fit$over, x, type = "response"))
+  cbind(rise = r, over = (1 - r) * o, tail = (1 - r) * (1 - o))
+}
+
+# PHASE PROBABILITIES: ONE DISEASE AND CUTOFF -------------------------------------------------------
+# The phase GAM at a cutoff for every pooled state, on the grid of weeks the trackers look up: the
+# state's known weeks up to window_weeks (80) back and the `ahead` (6) weeks after its newest report.
+# The two GAMs are fitted on the labelled weeks of the pooled states' admitted peak pairs (pp_episode_rows(),
+# pairs at least 84 days old) and, for flu with gam$flu_history = "nrevss", of NREVSS (known 14 days
+# before the cutoff); a week i of a segment with newest week m is predicted from the cut n =
+# min(m, i + 12) (older weeks: their next 12 weeks). No fit, or too short a history: 1/3 each.
+pp_phases_at <- function(pp, disease, cutoff, keep = FALSE, g = pp_settings$gam) {
+  shift <- pp_phase_shift(pp, disease, cutoff)
+  ser <- lapply(setNames(nm = pp$states), function(l) pp_series(pp, disease, l, cutoff, shift))
+  value <- lapply(ser, function(s) expm1(s$x))
+  pairs <- lapply(ser, function(s) pp_pairs(pp_peaks(s, cutoff), cutoff))
+  rows <- do.call(rbind, lapply(pp$states, function(l)
+    pp_gam_rows(ser[[l]], value[[l]], pp_episode_rows(ser[[l]], pairs[[l]], l)$labels, g)))
+  extra <- 0L
+  if (disease == "flu" && identical(g$flu_history, "nrevss")) for (id in names(pp$nrevss)) {
     s <- pp_long_series(pp$nrevss[[id]], cutoff, pp_settings$nrevss_lag)
     if (nrow(s) < 3L) next
     pr <- pp_pairs(pp_peaks(s, cutoff), cutoff)
-    sid <- paste0("nrevss:", id)
-    if (nrow(pr)) log[[id]] <- cbind(location = sid, pr)
-    risk[[id]] <- pp_episode_rows(s, pr, sid, D)$risk
+    extra <- extra + sum(pr$admitted)
+    rows <- rbind(rows, pp_gam_rows(s, s$value, pp_episode_rows(s, pr, paste0("nrevss:",
+      id))$labels, g))
   }
-  list(risk = do.call(rbind, risk), pairs = do.call(rbind, log))
-}
-
-# PHASE PROBABILITIES: TRANSITIONS --------------------------------------------------------------
-# Exit hazards of one phase from its risk rows: the GAM event ~ s(age_cap, cr, 4) +
-# s(year_phase, cc, 6), binomial, REML, select = TRUE, cyclic on [0, 1], when eligible (20
-# events, 20 non-events, 3 series, a 730-day span, 4 capped ages, 12 year fractions, a full-rank
-# design, a converged fit); else the constant (E + 1) / (N + 2) when both classes exist; else
-# unavailable.
-pp_hazard_fit <- function(risk, rule = pp_settings$hazard_rule) {
-  E <- sum(risk$event); N <- nrow(risk)
-  rec <- data.frame(events = E, risk_rows = N, nonevents = N - E,
-    states = length(unique(risk$location)),
-    span_days = if (N) as.numeric(max(risk$week) - min(risk$week)) else 0,
-    first_week = if (N) min(risk$week) else as.Date(NA),
-    last_week = if (N) max(risk$week) else as.Date(NA),
-    distinct_ages = length(unique(risk$age_cap)),
-    distinct_year_phase = length(unique(risk$year_phase)),
-    max_age = if (N) max(risk$age) else NA_integer_,
-    episodes = length(unique(paste(risk$location, risk$pair))),
-    kind = NA_character_, reason = "", error = NA_character_, warnings = "",
-    edf_age = NA_real_, edf_year_phase = NA_real_, sp = "", constant = NA_real_)
-  if (E == 0L || N - E == 0L) {
-    rec$kind <- "unavailable"
-    rec$reason <- "no events or no non-events"
-    return(list(record = rec))
-  }
-  rec$constant <- (E + 1) / (N + 2)
-  why <- character()
-  if (E < rule$min_events) why <- c(why, sprintf("events %d < 20", E))
-  if (N - E < rule$min_nonevents) why <- c(why, sprintf("non-events %d < 20", N - E))
-  if (rec$states < rule$min_states) why <- c(why, sprintf("states %d < 3", rec$states))
-  if (rec$span_days < rule$min_span_days)
-    why <- c(why, sprintf("span %.0f days < 730", rec$span_days))
-  if (rec$distinct_ages < rule$min_ages)
-    why <- c(why, sprintf("distinct ages %d < 4", rec$distinct_ages))
-  if (rec$distinct_year_phase < rule$min_year_phase)
-    why <- c(why, sprintf("distinct year fractions %d < 12", rec$distinct_year_phase))
-  fit <- NULL
-  if (!length(why)) {
-    d <- data.frame(event = risk$event, age_cap = risk$age_cap, year_phase = risk$year_phase)
-    r <- capture(mgcv::gam(event ~ s(age_cap, bs = "cr", k = 4) +
-      s(year_phase, bs = "cc", k = 6), family = binomial(link = "logit"), data = d,
-      method = "REML", select = TRUE, knots = list(year_phase = c(0, 1))))
-    m <- r$value
-    if (!is.null(m)) {
-      X <- model.matrix(m)
-      if (qr(X)$rank < ncol(X)) r$error <- sprintf("design rank %d < %d", qr(X)$rank, ncol(X))
-      else if (!isTRUE(m$converged)) r$error <- "inner iteration did not converge"
-      else if (!all(is.finite(coef(m)))) r$error <- "non-finite coefficients"
+  fit <- if (is.null(rows)) NULL else pp_gam_fit(rows, g)
+  record <- data.frame(disease, cutoff, own_pairs = sum(vapply(pairs, function(p)
+    sum(p$admitted), 1)), nrevss_pairs = extra, rows = if (is.null(rows)) 0L else nrow(rows),
+    rows_rise = sum(rows$phase == "rise"), rows_over = sum(rows$phase == "over"),
+    rows_tail = sum(rows$phase == "tail"), fitted = !is.null(fit),
+    edf_rise = if (is.null(fit)) NA else sum(fit$rise$edf) - 1,
+    edf_over = if (is.null(fit)) NA else sum(fit$over$edf) - 1)
+  out <- list()
+  for (l in pp$states) {
+    s <- ser[[l]]; v <- value[[l]]
+    n_s <- nrow(s); last <- s$target_end_date[n_s]
+    keep_w <- which(s$target_end_date >= cutoff - 7 * pp_settings$window_weeks)
+    weeks <- c(s$target_end_date[keep_w], last + 7 * seq_len(pp_settings$ahead))
+    kind <- rep(c("smoothed", "ahead"), c(length(keep_w), pp_settings$ahead))
+    seg_of <- c(s$segment[keep_w], rep(s$segment[n_s], pp_settings$ahead))
+    P_gam <- matrix(1 / 3, length(weeks), 3)
+    for (seg in unique(seg_of)) {
+      k <- which(s$segment == seg)
+      here <- which(seg_of == seg)
+      i <- ifelse(kind[here] == "smoothed", match(weeks[here], s$target_end_date[k]),
+        length(k) + as.numeric(weeks[here] - last) / 7)
+      n <- pmin(length(k), i + max(-g$ell))
+      ok <- n >= g$min_history
+      if (!is.null(fit) && any(ok)) P_gam[here[ok], ] <- pp_gam_predict(fit,
+        pp_gam_features(v[k], s$target_end_date[k], pp_gam_cuts(v[k], g), n[ok], i[ok], g))
     }
-    rec$warnings <- paste(r$warnings, collapse = "; ")
-    if (is.na(r$error)) {
-      fit <- m
-      labels <- vapply(m$smooth, function(s) s$label, "")
-      edf <- vapply(m$smooth, function(s) sum(m$edf[s$first.para:s$last.para]), 1)
-      rec$edf_age <- edf[labels == "s(age_cap)"]
-      rec$edf_year_phase <- edf[labels == "s(year_phase)"]
-      rec$sp <- paste(sprintf("%s=%.4g", names(m$sp), m$sp), collapse = " ")
-    } else {
-      rec$error <- r$error
-      why <- paste("fit failed:", r$error)
-    }
+    colnames(P_gam) <- pp_classes
+    id <- data.frame(disease, location = l, cutoff, week = weeks, kind)
+    out[[l]] <- cbind(id, model = "gam", P_gam)
   }
-  rec$kind <- if (!is.null(fit)) "gam" else "constant"
-  rec$reason <- paste(why, collapse = "; ")
-  list(record = rec, fit = fit)
-}
-# Hazards h[d, week] (rows: ages 1..D; columns: weeks), raw and clipped to [1e-6, 1 - 1e-6].
-pp_hazard_grid <- function(h, weeks, D = pp_settings$D) {
-  if (h$record$kind == "gam") {
-    nd <- expand.grid(age_cap = pmin(seq_len(D), D), week = seq_along(weeks))
-    nd$year_phase <- year_phase(weeks[nd$week])
-    raw <- matrix(as.numeric(predict(h$fit, nd, type = "response")), D, length(weeks))
-  } else raw <- matrix(h$record$constant, D, length(weeks))
-  c0 <- pp_settings$hazard_clip
-  list(raw = raw, h = pmin(pmax(raw, c0), 1 - c0))
-}
-# COVID's duration prior (no calendar term): rise and tail durations of the waves of the European
-# countries (ERVISS; series of at least 100 weeks with a median of at least 5 admissions, judged on
-# the whole snapshot), each series truncated at cutoff - 182 days before its peaks are found
-# (find_peaks, the segment-free series); a rise from the midpoint between two peaks to the peak, a
-# tail from week 5 after a peak to the next midpoint. Hazard of duration d: events / at risk pooled
-# over d - 1 .. d + 1, clipped to [.01, .6], .3 with fewer than 3 at risk.
-pp_duration_hazard <- function(durations, D = pp_settings$D) {
-  durations <- pmin(pmax(durations[is.finite(durations)], 1), D)
-  e <- tabulate(durations, D); r <- rev(cumsum(rev(e)))
-  vapply(seq_len(D), function(d) {
-    k <- max(1, d - 1):min(D, d + 1)
-    if (sum(r[k]) < 3) .3 else min(max(sum(e[k]) / sum(r[k]), .01), .6)
-  }, numeric(1))
-}
-pp_covid_prior <- function(pp, cutoff, D = pp_settings$D) {
-  known <- cutoff - pp_settings$erviss_known
-  pk_ <- pp_settings$peak
-  w <- do.call(rbind, lapply(pp$erviss, function(s) {
-    s <- s[s$target_end_date <= known & is.finite(s$value), ]
-    if (nrow(s) < 3L) return(NULL)
-    pk <- s$target_end_date[find_peaks(s$value, pk_$halfwidth, pk_$drop, pk_$min_prominence,
-      pk_$smooth, scale = max(s$value))$row]
-    if (length(pk) < 2L) return(NULL)
-    mid <- as.Date(floor((as.numeric(pk[-1]) + as.numeric(pk[-length(pk)])) / 2),
-      origin = "1970-01-01")
-    data.frame(rise = round(as.numeric(pk[-1] - mid) / 7),
-      tail = round(as.numeric(mid - pk[-length(pk)]) / 7) - 4)
-  }))
-  list(hr = pp_duration_hazard(w$rise, D), ht = pp_duration_hazard(w$tail, D),
-    record = data.frame(kind = "duration prior", waves = if (is.null(w)) 0L else nrow(w),
-      known_until = known))
-}
-# The transitions of one disease at a cutoff: a function of grid weeks giving HR and HT (D x
-# weeks), a record, and whether they are available. own_risk: the pooled states' hospital episode
-# rows. Flu: the hazard GAMs on the hospital and NREVSS episodes; COVID: the duration prior.
-pp_transitions <- function(pp, disease, cutoff, own_risk, D = pp_settings$D) {
-  if (disease == "flu") {
-    ex <- pp_nrevss_risk(pp, cutoff, D)
-    risk <- if (is.null(ex$risk)) own_risk else rbind(own_risk, ex$risk[names(own_risk)])
-    haz <- lapply(c(rise = "rise", tail = "tail"), function(k)
-      pp_hazard_fit(risk[risk$phase == k, ]))
-    rec <- data.frame(kind = paste(haz$rise$record$kind, haz$tail$record$kind, sep = "/"),
-      events_rise = haz$rise$record$events, events_tail = haz$tail$record$events,
-      extra_pairs = if (is.null(ex$pairs)) 0L else sum(ex$pairs$admitted), waves = NA_integer_,
-      edf_rise = paste(round(c(haz$rise$record$edf_age, haz$rise$record$edf_year_phase), 3),
-        collapse = "/"), edf_tail = paste(round(c(haz$tail$record$edf_age,
-        haz$tail$record$edf_year_phase), 3), collapse = "/"),
-      sp = paste(haz$rise$record$sp, haz$tail$record$sp, sep = " | "),
-      warnings = paste(haz$rise$record$warnings, haz$tail$record$warnings, sep = " | "),
-      reason = paste(haz$rise$record$reason, haz$tail$record$reason, sep = " | "))
-    available <- all(vapply(haz, function(h) h$record$kind != "unavailable", TRUE))
-    grid <- function(weeks) list(HR = pp_hazard_grid(haz$rise, weeks, D)$h,
-      HT = pp_hazard_grid(haz$tail, weeks, D)$h)
-  } else {
-    pr <- pp_covid_prior(pp, cutoff, D)
-    rec <- data.frame(kind = pr$record$kind, events_rise = NA_integer_, events_tail = NA_integer_,
-      extra_pairs = NA_integer_, waves = pr$record$waves, edf_rise = "", edf_tail = "", sp = "",
-      warnings = "", reason = "")
-    available <- pr$record$waves > 0
-    grid <- function(weeks) list(HR = matrix(pr$hr, D, length(weeks)),
-      HT = matrix(pr$ht, D, length(weeks)))
-  }
-  list(grid = grid, record = rec, available = available)
-}
-
-# PHASE PROBABILITIES: THE CHAIN ---------------------------------------------------------------
-# States 1..D rise ages, D + 1..D + 4 overshoot weeks, D + 5..2D + 4 tail ages. step(a, hr, ht):
-# the distribution one week later given a and the exit hazards of the current week (an exit at
-# week w changes the phase at w + 1); age D stays at D and can still exit; back(): its transpose.
-pp_index <- function(D) list(R = seq_len(D), O = D + 1:4, T = D + 4L + seq_len(D), S = 2L * D + 4L)
-pp_step <- function(a, hr, ht, D) {
-  i <- pp_index(D); out <- numeric(i$S)
-  out[i$R[1]] <- sum(a[i$T] * ht)
-  if (D > 1L) out[i$R[-1]] <- a[i$R[-D]] * (1 - hr[-D])
-  out[i$R[D]] <- out[i$R[D]] + a[i$R[D]] * (1 - hr[D])
-  out[i$O[1]] <- sum(a[i$R] * hr)
-  out[i$O[2:4]] <- a[i$O[1:3]]
-  out[i$T[1]] <- out[i$T[1]] + a[i$O[4]]
-  if (D > 1L) out[i$T[-1]] <- out[i$T[-1]] + a[i$T[-D]] * (1 - ht[-D])
-  out[i$T[D]] <- out[i$T[D]] + a[i$T[D]] * (1 - ht[D])
-  out
-}
-pp_back <- function(v, hr, ht, D) {
-  i <- pp_index(D); out <- numeric(i$S)
-  nextR <- if (D > 1L) c(i$R[-1], i$R[D]) else i$R[D]
-  nextT <- if (D > 1L) c(i$T[-1], i$T[D]) else i$T[D]
-  out[i$R] <- (1 - hr) * v[nextR] + hr * v[i$O[1]]
-  out[i$O[1:3]] <- v[i$O[2:4]]
-  out[i$O[4]] <- v[i$T[1]]
-  out[i$T] <- (1 - ht) * v[nextT] + ht * v[i$R[1]]
-  out
-}
-pp_transition_matrix <- function(hr, ht, D) {
-  S <- pp_index(D)$S
-  t(vapply(seq_len(S), function(z) pp_step(replace(numeric(S), z, 1), hr, ht, D), numeric(S)))
-}
-# Initial distribution of a segment: 1/3 per coarse phase, uniform over its internal states.
-pp_initial <- function(D) {
-  i <- pp_index(D); a <- numeric(i$S)
-  a[i$R] <- 1 / (3 * D); a[i$O] <- 1 / 12; a[i$T] <- 1 / (3 * D)
-  a
-}
-pp_coarse <- function(A, D) {
-  i <- pp_index(D)
-  if (is.null(dim(A))) A <- matrix(A, 1)
-  cbind(rise = rowSums(A[, i$R, drop = FALSE]), over = rowSums(A[, i$O, drop = FALSE]),
-    tail = rowSums(A[, i$T, drop = FALSE]))
-}
-# Forward filter and backward smoother within each contiguous segment of s (reset at every gap),
-# with the weekly likelihoods L3 (weeks x 3 coarse phases) and hazards HR, HT (D x weeks, the
-# hazards of the week the transition leaves); then `ahead` predictive weeks after the last row.
-pp_filter <- function(s, L3, HR, HT, D = pp_settings$D, ahead = 6L, HR_ahead = NULL,
-                      HT_ahead = NULL) {
-  i <- pp_index(D); n <- nrow(s)
-  Lf <- cbind(matrix(L3[, 1], n, D), matrix(L3[, 2], n, 4), matrix(L3[, 3], n, D))
-  alpha <- matrix(NA_real_, n, i$S); smooth <- alpha
-  for (g in unique(s$segment)) {
-    k <- which(s$segment == g)
-    a <- pp_initial(D) * Lf[k[1], ]
-    alpha[k[1], ] <- a / sum(a)
-    if (length(k) > 1L) for (j in 2:length(k)) {
-      a <- pp_step(alpha[k[j - 1], ], HR[, k[j - 1]], HT[, k[j - 1]], D) * Lf[k[j], ]
-      alpha[k[j], ] <- a / sum(a)
-    }
-    beta <- rep(1, i$S)
-    smooth[k[length(k)], ] <- alpha[k[length(k)], ]
-    if (length(k) > 1L) for (j in (length(k) - 1L):1) {
-      b <- pp_back(Lf[k[j + 1], ] * beta, HR[, k[j]], HT[, k[j]], D)
-      beta <- b / sum(b)
-      sm <- alpha[k[j], ] * beta
-      smooth[k[j], ] <- sm / sum(sm)
-    }
-  }
-  pred <- matrix(NA_real_, ahead, i$S)
-  a <- alpha[n, ]
-  hr <- HR[, n]; ht <- HT[, n]
-  for (m in seq_len(ahead)) {
-    a <- pp_step(a, hr, ht, D)
-    pred[m, ] <- a
-    if (m < ahead) { hr <- HR_ahead[, m]; ht <- HT_ahead[, m] }
-  }
-  list(filtered = pp_coarse(alpha, D), smoothed = pp_coarse(smooth, D),
-    ahead = pp_coarse(pred, D), last_state = alpha[n, ])
-}
-
-# PHASE PROBABILITIES: OBSERVATIONS ----------------------------------------------------------------
-# NSSP as known at a cutoff (published with issue + 6 <= cutoff; the latest issue of each week)
-# and its weekly log growth (consecutive weeks), lag growth and holidays of the NSSP week.
-pp_nssp_known <- function(pp, disease, location, cutoff) {
-  n <- pp$nssp[[paste(disease, location)]]
-  n <- n[n$issue + 6 <= cutoff, ]
-  n <- n[order(n$week_end, n$issue), ]
-  n <- n[!duplicated(n$week_end, fromLast = TRUE), ]
-  n[order(n$week_end), ]
-}
-pp_nssp_growth <- function(pp, disease, location, cutoff) {
-  n <- pp_nssp_known(pp, disease, location, cutoff)
-  if (nrow(n) < 2L) return(data.frame(week = as.Date(character()), ng = numeric(),
-    ng_lag = numeric(), n_hol_break = numeric(), n_hol_post = numeric()))
-  lv <- log(n$value)
-  consecutive <- c(FALSE, diff(as.numeric(n$week_end)) == 7)
-  ng <- ifelse(consecutive, c(NA, diff(lv)), NA)
-  ng_lag <- c(NA, ng[-length(ng)])
-  ng_lag[!consecutive] <- NA
-  h <- holiday_covariates(n$week_end)
-  data.frame(week = n$week_end, ng, ng_lag, n_hol_break = h$hol_break, n_hol_post = h$hol_post)
-}
-# The observation rows of one series s at NSSP lead L: hospital growth and lag growth
-# (consecutive), holidays; the NSSP growth of week w - L, its lag and holidays; plus the weeks
-# after the newest report up to the newest NSSP week + L (at most 6), informed by NSSP alone.
-pp_obs_frame <- function(s, nssp, L, extend = TRUE) {
-  hosp_lag <- c(NA, s$growth[-nrow(s)])
-  hosp_lag[c(TRUE, diff(s$segment) != 0)] <- NA
-  x <- data.frame(week = s$target_end_date, segment = s$segment, growth = s$growth,
-    lag_growth = hosp_lag, hol_break = s$hol_break, hol_post = s$hol_post, extension = FALSE)
-  if (extend && nrow(nssp)) {
-    last <- max(s$target_end_date)
-    ext <- last + 7 * seq_len(6)
-    ext <- ext[ext - 7 * L <= max(nssp$week)]
-    if (length(ext)) {
-      h <- holiday_covariates(ext)
-      x <- rbind(x, data.frame(week = ext, segment = s$segment[nrow(s)], growth = NA,
-        lag_growth = c(s$growth[nrow(s)], rep(NA, length(ext) - 1L)), hol_break = h$hol_break,
-        hol_post = h$hol_post, extension = TRUE))
-    }
-  }
-  k <- match(x$week - 7 * L, nssp$week)
-  x$ng <- nssp$ng[k]; x$ng_lag <- nssp$ng_lag[k]
-  x$n_hol_break <- nssp$n_hol_break[k]; x$n_hol_post <- nssp$n_hol_post[k]
-  x
-}
-# One channel's phase-mean model: growth ~ 0 + phase + holidays (least squares), phase-specific
-# residual sds (floor .05); at least 20 rows per phase; an all-zero holiday column is dropped.
-pp_channel_lm <- function(x, y, hol) {
-  x <- x[is.finite(x[[y]]), ]
-  counts <- table(factor(x$phase, pp_classes))
-  if (any(counts < pp_settings$min_rows)) return(list(available = FALSE,
-    reason = sprintf("rows per phase %s < %d", paste(counts, collapse = "/"),
-      pp_settings$min_rows)))
-  dropped <- hol[colSums(abs(x[hol])) == 0]
-  fit <- lm(reformulate(c("0", "phase", setdiff(hol, dropped)), y), x)
-  if (fit$rank < length(coef(fit)) || anyNA(coef(fit)))
-    return(list(available = FALSE, reason = "phase-mean regression not estimable"))
-  cf <- coef(fit)
-  delta <- setNames(vapply(hol, function(h) if (h %in% names(cf)) cf[[h]] else 0, 1), hol)
-  list(available = TRUE, kind = "lm", mu = cf[paste0("phase", pp_classes)], delta = delta,
-    sd = pmax(tapply(residuals(fit), x$phase, sd), pp_settings$sd_floor)[pp_classes], hol = hol,
-    rows = nrow(x), dropped = paste(dropped, collapse = " "))
-}
-# One channel's conditional-growth GAM: growth ~ 0 + phase + s(lag growth, cr, 4) + holidays
-# (Gaussian, REML, select = TRUE); at least 20 rows with a lag per phase and 8 distinct lags.
-pp_channel_gam <- function(x, y, lag, hol) {
-  x <- x[is.finite(x[[y]]) & is.finite(x[[lag]]), ]
-  counts <- table(factor(x$phase, pp_classes))
-  if (any(counts < pp_settings$min_rows)) return(list(available = FALSE,
-    reason = sprintf("rows with lag per phase %s < %d", paste(counts, collapse = "/"),
-      pp_settings$min_rows)))
-  if (length(unique(x[[lag]])) < pp_settings$min_lag_distinct) return(list(available = FALSE,
-    reason = "too few distinct lag growths"))
-  dropped <- hol[colSums(abs(x[hol])) == 0]
-  d <- data.frame(g = x[[y]], phase = x$phase, lag = x[[lag]], x[setdiff(hol, dropped)])
-  form <- as.formula(paste("g ~ 0 + phase + s(lag, bs = \"cr\", k = 4)",
-    paste(c("", setdiff(hol, dropped)), collapse = " + ")))
-  r <- capture(mgcv::gam(form, data = d, method = "REML", select = TRUE))
-  m <- r$value
-  if (is.null(m) || !isTRUE(m$converged) || !all(is.finite(coef(m))))
-    return(list(available = FALSE, reason = paste("GAM failed:", r$error)))
-  list(available = TRUE, kind = "gam", fit = m, hol = setdiff(hol, dropped),
-    sd = pmax(tapply(residuals(m), x$phase, sd), pp_settings$sd_floor)[pp_classes],
-    rows = nrow(x), edf_lag = sum(m$edf[grep("s\\(lag\\)", names(coef(m)))]),
-    sp = paste(sprintf("%.4g", m$sp), collapse = " "), warnings = paste(r$warnings,
-      collapse = "; "))
-}
-# Channel means (n x 3) of a channel model for the rows of x (NA where its inputs are missing).
-pp_channel_means <- function(ch, x, y, lag, hol_names) {
-  n <- nrow(x)
-  if (ch$kind == "lm") {
-    M <- matrix(ch$mu, n, 3, byrow = TRUE)
-    for (h in names(ch$delta)) M <- M + ch$delta[[h]] * x[[hol_names[[h]]]]
-    return(M)
-  }
-  M <- matrix(NA_real_, n, 3)
-  ok <- is.finite(x[[lag]]) & Reduce(`&`, lapply(ch$hol, function(h)
-    is.finite(x[[hol_names[[h]]]])), rep(TRUE, n))
-  if (!any(ok)) return(M)
-  for (k in seq_along(pp_classes)) {
-    nd <- data.frame(phase = factor(pp_classes[k], pp_classes), lag = x[[lag]][ok])
-    for (h in ch$hol) nd[[h]] <- x[[hol_names[[h]]]][ok]
-    M[ok, k] <- as.numeric(predict(ch$fit, nd))
-  }
-  M
-}
-pp_hosp_names <- c(hol_break = "hol_break", hol_post = "hol_post")
-pp_nssp_names <- c(n_hol_break = "n_hol_break", n_hol_post = "n_hol_post")
-# Means and sds of both channels (n x 3 each): the GAM where its inputs exist (O2), else the
-# channel's phase-mean model.
-pp_channel_moments <- function(model, x) {
-  mh <- pp_channel_means(model$hosp, x, "growth", "lag_growth", pp_hosp_names)
-  sh <- matrix(model$hosp$sd, nrow(x), 3, byrow = TRUE)
-  if (!is.null(model$hosp_gam)) {
-    g <- pp_channel_means(model$hosp_gam, x, "growth", "lag_growth", pp_hosp_names)
-    use <- is.finite(g[, 1])
-    mh[use, ] <- g[use, ]
-    sh[use, ] <- matrix(model$hosp_gam$sd, sum(use), 3, byrow = TRUE)
-  }
-  out <- list(mh = mh, sh = sh, mn = NULL, sn = NULL)
-  if (!is.null(model$nssp)) {
-    xn <- x
-    xn$n_hol_break[!is.finite(xn$n_hol_break)] <- 0
-    xn$n_hol_post[!is.finite(xn$n_hol_post)] <- 0
-    mn <- pp_channel_means(model$nssp, xn, "ng", "ng_lag", pp_nssp_names)
-    sn <- matrix(model$nssp$sd, nrow(x), 3, byrow = TRUE)
-    if (!is.null(model$nssp_gam)) {
-      g <- pp_channel_means(model$nssp_gam, xn, "ng", "ng_lag", pp_nssp_names)
-      use <- is.finite(g[, 1])
-      mn[use, ] <- g[use, ]
-      sn[use, ] <- matrix(model$nssp_gam$sd, sum(use), 3, byrow = TRUE)
-    }
-    out$mn <- mn; out$sn <- sn
-  }
-  out
-}
-# Standardized residuals of the labelled rows at their own phase (for the correlation).
-pp_standardized <- function(model, lab) {
-  m <- pp_channel_moments(model, lab)
-  k <- match(as.character(lab$phase), pp_classes)
-  idx <- cbind(seq_len(nrow(lab)), k)
-  list(h = (lab$growth - m$mh[idx]) / m$sh[idx],
-    n = if (is.null(m$mn)) rep(NA_real_, nrow(lab)) else (lab$ng - m$mn[idx]) / m$sn[idx])
-}
-# The record of an observation model (the same columns whether or not it could be fitted).
-pp_obs_record <- function(variant, reason = "") data.frame(variant, hospital = FALSE,
-  hospital_reason = reason, nssp = FALSE, nssp_reason = "", hospital_gam = FALSE,
-  nssp_gam = FALSE, rho_raw = NA_real_, rho = 0, rho_rows = 0L, gam_note = "")
-# Fit an observation model on the labelled weeks: "O1" hospital and NSSP phase-mean models; "O2"
-# their conditional-growth GAMs on top (each falling back to its phase-mean model). Correlation of
-# the paired standardized residuals, shrunk by n / (n + 50), capped at |rho| <= .9 (0 with fewer
-# than 3 pairs).
-pp_obs_fit <- function(lab, variant) {
-  hosp <- pp_channel_lm(lab, "growth", c("hol_break", "hol_post"))
-  rec <- pp_obs_record(variant, if (hosp$available) "" else hosp$reason)
-  rec$hospital <- hosp$available
-  if (!hosp$available) return(list(available = FALSE, record = rec))
-  model <- list(variant = variant, hosp = hosp, nssp = NULL, rho = 0)
-  zero_na <- function(x) transform(x, n_hol_break = ifelse(is.finite(n_hol_break), n_hol_break, 0),
-    n_hol_post = ifelse(is.finite(n_hol_post), n_hol_post, 0))
-  if (variant %in% c("O1", "O2")) {
-    nssp <- pp_channel_lm(zero_na(lab), "ng", c("n_hol_break", "n_hol_post"))
-    rec$nssp <- nssp$available
-    rec$nssp_reason <- if (nssp$available) "" else nssp$reason
-    if (nssp$available) model$nssp <- nssp
-  }
-  if (variant == "O2") {
-    hg <- pp_channel_gam(lab, "growth", "lag_growth", c("hol_break", "hol_post"))
-    rec$hospital_gam <- hg$available
-    if (hg$available) model$hosp_gam <- hg else rec$gam_note <- paste("hospital:", hg$reason)
-    if (!is.null(model$nssp)) {
-      ng <- pp_channel_gam(zero_na(lab), "ng", "ng_lag", c("n_hol_break", "n_hol_post"))
-      rec$nssp_gam <- ng$available
-      if (ng$available) model$nssp_gam <- ng else rec$gam_note <- paste(rec$gam_note,
-        "NSSP:", ng$reason)
-    }
-  }
-  if (!is.null(model$nssp)) {
-    z <- pp_standardized(model, lab)
-    both <- is.finite(z$h) & is.finite(z$n)
-    if (sum(both) >= 3L) {
-      raw <- cor(z$h[both], z$n[both])
-      rec$rho_raw <- raw
-      rec$rho_rows <- sum(both)
-      model$rho <- max(min(raw * sum(both) / (sum(both) + pp_settings$rho_prior),
-        pp_settings$rho_cap), -pp_settings$rho_cap)
-      rec$rho <- model$rho
-    }
-  }
-  list(available = TRUE, model = model, record = rec)
-}
-# Log-likelihood (n x 3) of the observations of x under each phase: the joint Gaussian when both
-# channels are observed, the marginal of the observed one, 0 (likelihood 1) when none is.
-pp_loglik <- function(model, x) {
-  m <- pp_channel_moments(model, x)
-  n <- nrow(x)
-  gh <- matrix(x$growth, n, 3); oh <- is.finite(x$growth)
-  ll <- matrix(0, n, 3)
-  zh <- (gh - m$mh) / m$sh
-  if (is.null(m$mn)) {
-    ll[oh, ] <- dnorm(gh[oh, , drop = FALSE], m$mh[oh, , drop = FALSE], m$sh[oh, , drop = FALSE],
-      log = TRUE)
-    return(ll)
-  }
-  gn <- matrix(x$ng, n, 3); on <- is.finite(x$ng) & is.finite(m$mn[, 1])
-  zn <- (gn - m$mn) / m$sn
-  rho <- model$rho
-  both <- oh & on; honly <- oh & !on; nonly <- on & !oh
-  if (any(both)) ll[both, ] <- -log(2 * pi) - log(m$sh[both, , drop = FALSE]) -
-    log(m$sn[both, , drop = FALSE]) - .5 * log(1 - rho^2) -
-    (zh[both, , drop = FALSE]^2 - 2 * rho * zh[both, , drop = FALSE] * zn[both, , drop = FALSE] +
-      zn[both, , drop = FALSE]^2) / (2 * (1 - rho^2))
-  if (any(honly)) ll[honly, ] <- dnorm(gh[honly, , drop = FALSE], m$mh[honly, , drop = FALSE],
-    m$sh[honly, , drop = FALSE], log = TRUE)
-  if (any(nonly)) ll[nonly, ] <- dnorm(gn[nonly, , drop = FALSE], m$mn[nonly, , drop = FALSE],
-    m$sn[nonly, , drop = FALSE], log = TRUE)
-  ll
-}
-# The hospital growth's moments per phase given, where observed, the same week's NSSP growth
-# (the conditional Gaussian): the predictive density of the lead-selection score.
-pp_hosp_conditional <- function(model, x) {
-  m <- pp_channel_moments(model, x)
-  mu <- m$mh; sd <- m$sh
-  if (!is.null(m$mn)) {
-    on <- is.finite(x$ng) & is.finite(m$mn[, 1])
-    if (any(on)) {
-      zn <- (matrix(x$ng, nrow(x), 3)[on, , drop = FALSE] - m$mn[on, , drop = FALSE]) /
-        m$sn[on, , drop = FALSE]
-      mu[on, ] <- mu[on, , drop = FALSE] + model$rho * sd[on, , drop = FALSE] * zn
-      sd[on, ] <- sd[on, , drop = FALSE] * sqrt(1 - model$rho^2)
-    }
-  }
-  list(mu = mu, sd = sd)
-}
-
-# PHASE PROBABILITIES: ONE DISEASE AND CUTOFF ----------------------------------------------------
-# Episodes, transitions and each observation variant ("O1_L<lead>", "O2_L<lead>") at a cutoff.
-# Per variant the probabilities of the 80-week grid (the pooled states' weeks up to 80 weeks back,
-# "smoothed"; the 6 weeks after the newest hospital report: "nssp" where shifted NSSP informs
-# them, else "ahead"), the predictive inputs of the next hospital week, and the records.
-# Unavailable transitions or observation model: (1/3, 1/3, 1/3).
-pp_hidden_at <- function(pp, disease, cutoff, variants, D = pp_settings$D,
-                         ahead = pp_settings$ahead, window_weeks = pp_settings$window_weeks,
-                         keep = FALSE) {
-  shift <- pp_hidden_shift(pp, disease, cutoff)
-  ser <- lapply(setNames(nm = pp$states), function(l) pp_series(pp, disease, l, cutoff, shift))
-  pairs <- lapply(ser, function(s) pp_pairs(pp_peaks(s, cutoff), cutoff))
-  ep <- lapply(pp$states, function(l) pp_episode_rows(ser[[l]], pairs[[l]], l, D))
-  labels <- do.call(rbind, lapply(ep, `[[`, "labels"))
-  risk <- do.call(rbind, lapply(ep, `[[`, "risk"))
-  if (is.null(risk)) risk <- data.frame(location = character(), pair = integer(),
-    phase = character(), week = as.Date(character()), age = integer(), age_cap = integer(),
-    year_phase = numeric(), event = numeric())
-  tr <- pp_transitions(pp, disease, cutoff, risk, D)
-  nssp <- lapply(setNames(nm = pp$states), function(l) pp_nssp_growth(pp, disease, l, cutoff))
-  pair_log <- do.call(rbind, lapply(pp$states, function(l) if (nrow(pairs[[l]]))
-    cbind(location = l, pairs[[l]])))
-  out <- list(); scores <- list(); records <- list(); models <- list()
-  for (v in variants) {
-    L <- as.integer(sub(".*_L", "", v))
-    base_variant <- sub("_L.*", "", v)
-    frames <- lapply(setNames(nm = pp$states), function(l) pp_obs_frame(ser[[l]], nssp[[l]], L))
-    lab <- NULL
-    if (!is.null(labels)) {
-      lab <- do.call(rbind, lapply(pp$states, function(l) {
-        x <- labels[labels$location == l, c("location", "week", "phase")]
-        f <- frames[[l]]
-        cbind(x, f[match(x$week, f$week), c("growth", "lag_growth", "hol_break", "hol_post",
-          "ng", "ng_lag", "n_hol_break", "n_hol_post")])
-      }))
-    }
-    om <- if (is.null(lab)) list(available = FALSE, record = pp_obs_record(base_variant,
-      "no admitted pair")) else pp_obs_fit(lab, base_variant)
-    available <- isTRUE(om$available) && tr$available
-    rec <- data.frame(disease, cutoff, variant = v, lead = L, transition_kind = tr$record$kind[1],
-      available, labelled_weeks = if (is.null(lab)) 0L else nrow(lab),
-      pairs_found = if (is.null(pair_log)) 0L else nrow(pair_log),
-      pairs_admitted = if (is.null(pair_log)) 0L else sum(pair_log$admitted))
-    records[[v]] <- cbind(rec, om$record[setdiff(names(om$record), "variant")])
-    if (keep && isTRUE(om$available)) models[[v]] <- om$model
-    probs <- list(); sc <- list()
-    for (l in pp$states) {
-      s <- ser[[l]]; f <- frames[[l]]
-      n_h <- nrow(s); last <- s$target_end_date[n_h]
-      grid_after <- last + 7 * seq_len(ahead)
-      if (!available) {
-        keep_w <- s$target_end_date[s$target_end_date >= cutoff - 7 * window_weeks]
-        third <- matrix(1 / 3, length(keep_w) + ahead, 3, dimnames = list(NULL, pp_classes))
-        probs[[l]] <- data.frame(disease, location = l, cutoff, week = c(keep_w, grid_after),
-          kind = rep(c("smoothed", "ahead"), c(length(keep_w), ahead)), third)
-        next
-      }
-      ll <- pp_loglik(om$model, f)
-      L3 <- exp(ll - apply(ll, 1, max))
-      n_f <- nrow(f); n_ext <- sum(f$extension); n_ahead <- ahead - n_ext
-      weeks_all <- c(f$week, if (n_ahead > 0) f$week[n_f] + 7 * seq_len(n_ahead))
-      g <- tr$grid(weeks_all)
-      fs <- data.frame(target_end_date = f$week, segment = f$segment)
-      res <- suppressWarnings(pp_filter(fs, L3, g$HR[, seq_len(n_f), drop = FALSE],
-        g$HT[, seq_len(n_f), drop = FALSE], D, n_ahead,
-        g$HR[, n_f + seq_len(max(n_ahead, 0)), drop = FALSE],
-        g$HT[, n_f + seq_len(max(n_ahead, 0)), drop = FALSE]))
-      k <- which(!f$extension & f$week >= cutoff - 7 * window_weeks)
-      e <- which(f$extension)
-      probs[[l]] <- rbind(
-        data.frame(disease, location = l, cutoff, week = f$week[k], kind = "smoothed",
-          res$smoothed[k, , drop = FALSE]),
-        if (length(e)) data.frame(disease, location = l, cutoff, week = f$week[e], kind = "nssp",
-          res$smoothed[e, , drop = FALSE]),
-        if (n_ahead > 0) data.frame(disease, location = l, cutoff,
-          week = f$week[n_f] + 7 * seq_len(n_ahead), kind = "ahead", res$ahead))
-      nxt <- last + 7
-      j <- match(nxt, f$week)
-      pi_next <- if (!is.na(j)) res$filtered[j, ] else res$ahead[1, ]
-      xr <- if (!is.na(j)) f[j, ] else {
-        h <- holiday_covariates(nxt)
-        data.frame(week = nxt, segment = NA, growth = NA, lag_growth = s$growth[n_h],
-          hol_break = h$hol_break, hol_post = h$hol_post, extension = TRUE, ng = NA, ng_lag = NA,
-          n_hol_break = NA, n_hol_post = NA)
-      }
-      hm <- pp_hosp_conditional(om$model, xr)
-      sc[[l]] <- data.frame(disease, location = l, cutoff, variant = v, last_week = last,
-        last_growth = s$growth[n_h], next_week = nxt, nssp_informed = !is.na(j),
-        p_rise = pi_next[1], p_over = pi_next[2], p_tail = pi_next[3], mu_rise = hm$mu[1, 1],
-        mu_over = hm$mu[1, 2], mu_tail = hm$mu[1, 3], sd_rise = hm$sd[1, 1],
-        sd_over = hm$sd[1, 2], sd_tail = hm$sd[1, 3])
-    }
-    out[[v]] <- do.call(rbind, probs)
-    rownames(out[[v]]) <- NULL
-    scores[[v]] <- do.call(rbind, sc)
-  }
-  list(probabilities = out, scores = do.call(rbind, scores), records = do.call(rbind, records),
-    transition = cbind(disease, cutoff, tr$record), pairs = pair_log,
-    models = if (keep) models)
-}
-
-# PHASE PROBABILITIES: LEAD SELECTION (COVID) -------------------------------------------------------
-# Blocks of 13 weeks of cutoffs from the first cutoff of the base. The score of a cutoff's next
-# hospital week, log sum_k pi_k N(G; mu_k, sd_k), counts once that week's growth is reported (its
-# growth as the newest report of a later cutoff, revision-shifted). The lead of block j: the largest
-# summed score over the weeks reported before block j begins (ties: the smallest lead); lead 0
-# while a lead has no score.
-pp_block_of <- function(cutoff, first, weeks = pp_settings$block_weeks)
-  as.integer(as.numeric(cutoff - first) %/% (7 * weeks))
-pp_predictive_scores <- function(sc) {
-  realized <- unique(sc[c("disease", "location", "last_week", "last_growth", "cutoff")])
-  realized <- realized[order(realized$cutoff), ]
-  realized <- realized[!duplicated(realized[c("disease", "location", "last_week")]), ]
-  names(realized)[names(realized) == "cutoff"] <- "reported_at"
-  k <- match(paste(sc$disease, sc$location, sc$next_week), paste(realized$disease,
-    realized$location, realized$last_week))
-  sc$realized <- realized$last_growth[k]
-  sc$reported_at <- realized$reported_at[k]
-  P <- as.matrix(sc[c("p_rise", "p_over", "p_tail")])
-  dens <- P[, 1] * dnorm(sc$realized, sc$mu_rise, sc$sd_rise) + P[, 2] * dnorm(sc$realized,
-    sc$mu_over, sc$sd_over) + P[, 3] * dnorm(sc$realized, sc$mu_tail, sc$sd_tail)
-  sc$log_score <- log(pmax(dens, 1e-300))
-  sc
-}
-pp_select_leads <- function(sc, family, first, cutoffs, leads = 0:2) {
-  x <- sc[startsWith(sc$variant, paste0(family, "_L")) & is.finite(sc$log_score), ]
-  blocks <- sort(unique(pp_block_of(cutoffs, first)))
-  do.call(rbind, lapply(unique(sc$disease), function(d) do.call(rbind, lapply(blocks,
-    function(b) {
-      start <- first + 7 * pp_settings$block_weeks * b
-      y <- x[x$disease == d & x$reported_at < start, ]
-      tot <- vapply(leads, function(L) sum(y$log_score[y$variant == paste0(family, "_L", L)]), 1)
-      n <- vapply(leads, function(L) sum(y$variant == paste0(family, "_L", L)), 1)
-      lead <- if (!nrow(y) || any(n == 0)) 0L else leads[which.max(tot)]
-      data.frame(disease = d, family, block = b, block_start = start, lead, scored_weeks = min(n),
-        score_L0 = tot[1], score_L1 = tot[2], score_L2 = tot[3])
-    }))))
+  list(phases = do.call(rbind, out), record = record, fit = if (keep) fit)
 }
 
 # PHASE PROBABILITIES: OUTSIDE SERIES ----------------------------------------------------------------
@@ -3752,17 +3262,4 @@ pp_nrevss_series <- function(dir, states) {
   lab$value <- lab$positives / lab$specimens
   lapply(split(lab[c("target_end_date", "value")], lab$region), function(x)
     x[order(x$target_end_date), ])
-}
-# ERVISS (ECDC, weekly SARS-CoV-2 hospital admissions of the EU/EEA countries; a snapshot): one
-# series per country with at least 100 weeks and a median of at least 5 admissions (ISO week ends).
-pp_erviss_series <- function(file) {
-  eu <- as.data.frame(arrow::read_parquet(file))
-  y <- as.integer(substr(eu$yearweek, 1, 4)); w <- as.integer(substr(eu$yearweek, 7, 8))
-  jan4 <- as.Date(paste0(y, "-01-04"))
-  eu$target_end_date <- jan4 - (as.integer(format(jan4, "%u")) - 1) + 7 * (w - 1) + 6
-  eu <- eu[order(eu$country, eu$target_end_date), ]
-  eu$value <- as.numeric(eu$value)
-  Filter(function(s) nrow(s) >= pp_settings$erviss_min_weeks &&
-    median(s$value) >= pp_settings$erviss_min_median,
-    split(eu[c("target_end_date", "value")], eu$country))
 }
